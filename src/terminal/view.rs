@@ -375,3 +375,51 @@ mod send_sync_tests {
         assert_send_sync::<ReadingView>();
     }
 }
+
+#[cfg(all(test, feature = "gui"))]
+mod navigation_tests {
+    use super::ReadingView;
+    use crate::config::BookLoadingInfo;
+
+    fn reading_view() -> ReadingView {
+        let filename = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/annotations.txt"
+        );
+        let mut view =
+            ReadingView::new(false, BookLoadingInfo::NewReading(filename, 0, 0, 20)).unwrap();
+        view.render_context.width = 80;
+        view.render_context.height = 24;
+        view
+    }
+
+    #[test]
+    fn goto_without_highlight_moves_and_preserves_navigation_history() {
+        let mut view = reading_view();
+        let controller = &mut view.controller;
+        let context = &mut view.render_context;
+        controller.goto(0, 0, 2, 0, None, context).unwrap();
+        assert_eq!(controller.reading.line, 2);
+        assert!(!context.print_lines.is_empty());
+        controller.goto_trace(true, context).unwrap();
+        assert_eq!(controller.reading.line, 0);
+        controller.goto(0, 0, 1, 2, None, context).unwrap();
+        assert_eq!(controller.reading.line, 1);
+        assert_eq!(controller.reading.position, 2);
+    }
+
+    #[test]
+    fn goto_without_highlight_rejects_stale_locations() {
+        let mut view = reading_view();
+        let controller = &mut view.controller;
+        let context = &mut view.render_context;
+        let line_count = controller.book.lines().len();
+        let line_length = controller.book.lines()[0].len();
+        for (line, offset) in [(line_count, 0), (0, line_length + 1)] {
+            assert!(controller.goto(0, 0, line, offset, None, context).is_err());
+            assert_eq!(controller.reading.line, 0);
+            assert_eq!(controller.reading.position, 0);
+            assert!(context.print_lines.is_empty());
+        }
+    }
+}

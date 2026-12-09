@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, Params, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Params, Transaction, TransactionBehavior, params};
 
 use super::anchor::Anchor;
 use super::model::{Annotation, AnnotationColor, AnnotationStatus, BookId, NewAnnotation};
@@ -15,9 +15,10 @@ pub struct AnnotationStore {
 
 impl AnnotationStore {
     pub fn open(path: &Path) -> Result<Self> {
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         connection.execute_batch("pragma foreign_keys = on;")?;
-        connection.execute_batch(
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
             "
 create table if not exists info (version integer not null);
 create table if not exists books (
@@ -60,30 +61,52 @@ create index if not exists annotations_by_location
 on annotations(book_id, inner_book, chapter, line);
 ",
         )?;
-        let version: Option<i64> = connection
+        let version: Option<i64> = transaction
             .query_row("select version from info limit 1", [], |row| row.get(0))
-            .ok();
+            .optional()?;
         match version {
             None => {
-                connection.execute("insert into info (version) values (?)", [DATABASE_VERSION])?;
+                transaction.execute("insert into info (version) values (?)", [DATABASE_VERSION])?;
             }
-            Some(1) => {
-                connection.execute_batch(
-                    "alter table annotations add column end_line integer not null default 0;
-                     update annotations set end_line = line where end_line = 0;
-                     update info set version = 2;",
-                )?;
-            }
-            Some(2) => {
-                connection.execute_batch(
-                    "alter table annotations add column starred integer not null default 0;
-                     alter table annotations add column status text not null default 'normal';
-                     update info set version = 3;",
-                )?;
+            Some(version @ (1 | 2)) => {
+                // Older migrations could add a column before recording the new version.
+                let has_column = |name: &str| {
+                    transaction.query_row(
+                        "select exists(select 1 from pragma_table_info('annotations') where name = ?)",
+                        [name],
+                        |row| row.get::<_, bool>(0),
+                    )
+                };
+                if version == 1 {
+                    if !has_column("end_line")? {
+                        transaction.execute(
+                            "alter table annotations add column end_line integer not null default 0",
+                            [],
+                        )?;
+                    }
+                    transaction.execute(
+                        "update annotations set end_line = line where end_line = 0",
+                        [],
+                    )?;
+                }
+                if !has_column("starred")? {
+                    transaction.execute(
+                        "alter table annotations add column starred integer not null default 0",
+                        [],
+                    )?;
+                }
+                if !has_column("status")? {
+                    transaction.execute(
+                        "alter table annotations add column status text not null default 'normal'",
+                        [],
+                    )?;
+                }
+                transaction.execute("update info set version = ?", [DATABASE_VERSION])?;
             }
             Some(DATABASE_VERSION) => {}
             Some(version) => bail!("Unsupported annotation database version: {version}"),
         }
+        transaction.commit()?;
         Ok(Self { connection })
     }
 
@@ -340,11 +363,111 @@ fn timestamp() -> i64 {
 mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use rusqlite::Connection;
+
     use crate::annotations::anchor::Anchor;
-    use crate::annotations::model::{AnnotationColor, BookId, NewAnnotation};
+    use crate::annotations::model::{AnnotationColor, AnnotationStatus, BookId, NewAnnotation};
     use crate::book::Line;
 
-    use super::AnnotationStore;
+    use super::{Annotation, AnnotationStore};
+
+    fn read_legacy_annotation(version: i64, partial_migration: &str) -> Annotation {
+        let path = std::env::temp_dir().join(format!(
+            "tbr-plus-annotations-v{version}-{}.sqlite",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let book_id = BookId::from_content(b"legacy", "Legacy Book", None);
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "create table info (version integer not null);
+                     create table books (
+                         book_id blob primary key,
+                         title text not null,
+                         author text,
+                         last_path text not null,
+                         created_at integer not null,
+                         updated_at integer not null
+                     );
+                     create table annotations (
+                         annotation_id integer primary key,
+                         book_id blob not null references books(book_id) on delete cascade,
+                         inner_book integer not null,
+                         chapter integer not null,
+                         line integer not null,
+                         start_char integer not null,
+                         end_char integer not null,
+                         quote text not null,
+                         prefix text not null,
+                         suffix text not null,
+                         color text not null,
+                         note text,
+                         created_at integer not null,
+                         updated_at integer not null
+                     );",
+                )
+                .unwrap();
+            connection
+                .execute("insert into info (version) values (?)", [version])
+                .unwrap();
+            connection
+                .execute(
+                    "insert into books values (?, 'Legacy Book', null, 'legacy.txt', 1, 1)",
+                    [book_id.as_bytes().as_slice()],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "insert into annotations values (1, ?, 0, 0, 7, 0, 5, 'quote', '', '', 'yellow', 'saved note', 1, 1)",
+                    [book_id.as_bytes().as_slice()],
+                )
+                .unwrap();
+            connection.execute_batch(partial_migration).unwrap();
+        }
+        let result = AnnotationStore::open(&path).and_then(|store| store.list_for_book(&book_id));
+        std::fs::remove_file(path).unwrap();
+        let mut annotations = result.unwrap();
+        assert_eq!(annotations.len(), 1);
+        annotations.pop().unwrap()
+    }
+
+    #[test]
+    fn opens_v1_annotations_without_restarting() {
+        let annotation = read_legacy_annotation(1, "");
+        assert_eq!(annotation.anchor.end_line, 7);
+        assert_eq!(annotation.note.as_deref(), Some("saved note"));
+        assert!(!annotation.starred);
+        assert_eq!(annotation.status, AnnotationStatus::Normal);
+    }
+
+    #[test]
+    fn recovers_interrupted_v1_migration() {
+        let annotation = read_legacy_annotation(
+            1,
+            "alter table annotations add column end_line integer not null default 0;",
+        );
+        assert_eq!(annotation.anchor.end_line, 7);
+        assert_eq!(annotation.note.as_deref(), Some("saved note"));
+    }
+
+    #[test]
+    fn recovers_interrupted_v2_migration() {
+        let annotation = read_legacy_annotation(
+            2,
+            "alter table annotations add column end_line integer not null default 0;
+             update annotations set end_line = 9;
+             alter table annotations add column starred integer not null default 0;
+             update annotations set starred = 1;",
+        );
+        assert_eq!(annotation.anchor.end_line, 9);
+        assert_eq!(annotation.note.as_deref(), Some("saved note"));
+        assert!(annotation.starred);
+        assert_eq!(annotation.status, AnnotationStatus::Normal);
+    }
 
     #[test]
     fn reopening_database_preserves_annotation_tags_and_order() {

@@ -961,6 +961,9 @@ fn setup_spine(
             chapters.push(id);
         }
     }
+    if chapters.is_empty() {
+        bail!("No readable chapters in EPUB");
+    }
     let toc_id = spine.toc.map(|toc| toc.to_string());
     Ok((chapters, toc_id))
 }
@@ -1069,11 +1072,48 @@ fn get_reading(loading: BookLoadingInfo) -> ReadingInfo {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Cursor, Write};
+
     use anyhow::Result;
+    use zip::{ZipWriter, write::SimpleFileOptions};
 
     use crate::book::{BookLoader, LoadingChapter};
     use crate::config::BookLoadingInfo;
     use crate::container::BookContent;
+
+    #[test]
+    fn epub_with_missing_chapters_returns_error() -> Result<()> {
+        let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, content) in [
+            (
+                "META-INF/container.xml",
+                include_str!("../../tests/fixtures/minimal_epub/META-INF/container.xml"),
+            ),
+            (
+                "OEBPS/content.opf",
+                include_str!("../../tests/fixtures/minimal_epub/OEBPS/content.opf"),
+            ),
+            (
+                "OEBPS/toc.ncx",
+                include_str!("../../tests/fixtures/minimal_epub/OEBPS/toc.ncx"),
+            ),
+        ] {
+            archive.start_file(path, SimpleFileOptions::default())?;
+            archive.write_all(content.as_bytes())?;
+        }
+        let content = archive.finish()?.into_inner();
+        for chapter in [LoadingChapter::Index(0), LoadingChapter::Last] {
+            let result = BookLoader::default().load(
+                "missing.epub",
+                BookContent::Buf(content.clone()),
+                chapter,
+                BookLoadingInfo::NewReading("missing.epub", 0, 0, 16),
+            );
+            let error = result.err().expect("EPUB without chapters should fail");
+            assert_eq!(error.to_string(), "No readable chapters in EPUB");
+        }
+        Ok(())
+    }
 
     #[test]
     fn minimal_extracted_epub_loads_through_book_loader() -> Result<()> {

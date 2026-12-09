@@ -240,6 +240,7 @@ impl Xi {
                     fill_print_line(&mut print_line, gap);
                     context.print_lines.push(print_line);
                     print_line = vec![];
+                    break_position = None;
                     // for break char, will not print it any more
                     // skip it for line break
                     if can_break {
@@ -364,6 +365,23 @@ mod tests {
         xi.redraw(&book, book.lines(), 0, 0, &None, &mut context);
 
         assert_eq!(rendered_rows(&context), vec!["甲乙丙", "丁    "]);
+    }
+
+    #[test]
+    fn horizontal_layout_wraps_ascii_after_a_wide_character_break() {
+        let book = DummyBook {
+            lines: vec![Line::new("a bcd甲efghiJ")],
+        };
+        let mut context = RenderContext {
+            width: 6,
+            height: 3,
+            print_lines: vec![],
+            leading_space: 0,
+        };
+
+        Xi::new().redraw(&book, book.lines(), 0, 0, &None, &mut context);
+
+        assert_eq!(rendered_rows(&context), vec!["a bcd ", "甲efgh", "iJ    "]);
     }
 
     fn to_draw_line(str: &str) -> Vec<DrawChar> {

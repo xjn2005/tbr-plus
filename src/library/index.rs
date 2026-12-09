@@ -167,18 +167,22 @@ create index if not exists library_documents_book on library_documents(book_id);
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let query = searchable(query);
+        let query = searchable(query)
+            .split_whitespace()
+            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" ");
         if query.is_empty() {
             return Ok(vec![]);
         }
         let mut statement = self.connection.prepare(
             "
 select d.book_id, d.book_title, d.source_path, d.chapter, d.inner_book, d.chapter_index, d.line, d.body, d.note, d.tags,
-       bm25(library_fts, 5.0, 3.0, 1.0, 4.0, 4.0)
+       bm25(library_fts, 5.0, 3.0, 1.0, 4.0, 4.0) as relevance
 from library_fts
 join library_documents d on d.document_id = library_fts.rowid
 where library_fts match ?
-order by 8
+order by relevance
 limit ?
 ",
         )?;
@@ -251,9 +255,38 @@ mod tests {
     }
 
     #[test]
-    fn index_searches_cjk_body_and_notes() {
-        let mut index =
-            LibraryIndex::open(&std::env::temp_dir().join("tbr-plus-library-test.sqlite")).unwrap();
+    fn search_ranks_title_match_above_body_match() -> anyhow::Result<()> {
+        let mut index = LibraryIndex::open(std::path::Path::new(":memory:"))?;
+        for (title, body) in [("needle", "zebra"), ("other", "needle")] {
+            let book_id = BookId::from_content(title.as_bytes(), title, None);
+            index.replace_book(
+                &book_id,
+                &[LibraryDocument {
+                    book_id: book_id.clone(),
+                    book_title: title.into(),
+                    source_path: String::new(),
+                    chapter: String::new(),
+                    inner_book: 0,
+                    chapter_index: 0,
+                    line: 0,
+                    body: body.into(),
+                    note: None,
+                    tags: vec![],
+                }],
+            )?;
+        }
+
+        let hits = index.search("needle", 1)?;
+        assert_eq!(
+            hits.first().map(|hit| hit.book_title.as_str()),
+            Some("needle")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn search_matches_literal_keywords_across_fields() {
+        let mut index = LibraryIndex::open(std::path::Path::new(":memory:")).unwrap();
         let book_id = BookId::from_content(b"one", "OSTEP", None);
         index
             .replace_book(
@@ -268,7 +301,7 @@ mod tests {
                     line: 7,
                     body: "进程调度决定下一个运行者。".into(),
                     note: Some("复习调度器".into()),
-                    tags: vec!["操作系统".into()],
+                    tags: vec!["操作系统".into(), "well-known".into(), "C++".into()],
                 }],
             )
             .unwrap();
@@ -276,6 +309,11 @@ mod tests {
         let hit = &index.search("调度器", 10).unwrap()[0];
         assert_eq!(hit.book_title, "OSTEP");
         assert_eq!(hit.source_path.as_deref(), Some("C:/books/ostep.epub"));
-        let _ = std::fs::remove_file(std::env::temp_dir().join("tbr-plus-library-test.sqlite"));
+        for query in ["well-known C++", "(well-known)", "\"C++", "C++ 调度器"] {
+            assert_eq!(index.search(query, 10).unwrap().len(), 1, "{query}");
+        }
+        for query in ["C++ missing", "+++"] {
+            assert!(index.search(query, 10).unwrap().is_empty(), "{query}");
+        }
     }
 }

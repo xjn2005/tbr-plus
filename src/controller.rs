@@ -667,6 +667,17 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
         highlight: Option<Range<usize>>,
         context: &mut C,
     ) -> Result<String> {
+        if inner_book == self.reading.inner_book
+            && chapter == self.reading.chapter
+            && highlight.is_none()
+            && self
+                .book
+                .lines()
+                .get(line)
+                .is_none_or(|text| offset > text.len())
+        {
+            bail!("Invalid reading position: {line}:{offset}");
+        }
         let mut chapter_change = false;
         if inner_book != self.reading.inner_book {
             self.switch_book(inner_book, context)?;
@@ -701,6 +712,8 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
                 self.reading.position = offset;
                 self.step_prev(context)?;
             }
+        } else if self.highlight.is_none() {
+            self.redraw_at(line, offset, context);
         } else {
             self.highlight_setup(context);
         };

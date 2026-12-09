@@ -318,7 +318,25 @@ impl Configuration {
             gui: self.gui.clone(),
         };
         if self.orig != raw_config {
+            #[cfg(feature = "gui")]
             let text = toml::to_string(&raw_config)?;
+            #[cfg(not(feature = "gui"))]
+            let text = match fs::read_to_string(&self.config_file) {
+                Ok(text) => {
+                    let mut latest: toml::Table = toml::from_str(&text)?;
+                    if self.orig.render_han != self.render_han {
+                        latest.insert("render_han".into(), self.render_han.into());
+                    }
+                    if self.orig.dark_theme != self.dark_theme {
+                        latest.insert("dark_theme".into(), self.dark_theme.into());
+                    }
+                    toml::to_string(&latest)?
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    toml::to_string(&raw_config)?
+                }
+                Err(err) => return Err(err.into()),
+            };
             fs::write(&self.config_file, text)?;
         }
         Ok(())
@@ -764,4 +782,47 @@ pub struct RawConfig {
     #[cfg(feature = "gui")]
     #[serde(default)]
     pub gui: GuiConfiguration,
+}
+
+#[cfg(all(test, not(feature = "gui")))]
+mod tests {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::load_config;
+
+    #[test]
+    fn terminal_save_preserves_desktop_settings() {
+        let dir = std::env::temp_dir();
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = dir.join(format!("tbr-plus-config-{timestamp}.toml"));
+        let original = "\
+render_han = false
+dark_theme = false
+history = ':memory:'
+
+[gui]
+default_font_size = 28
+dictionaries = [{ enabled = true, path = 'dictionary.ifo' }]
+";
+        fs::write(&path, original).unwrap();
+        let (_, mut configuration) = load_config(None, path.clone(), &dir, &dir).unwrap();
+        let latest = original
+            .replace("default_font_size = 28", "default_font_size = 34")
+            .replace("render_han = false", "render_han = true");
+        fs::write(&path, &latest).unwrap();
+        configuration.dark_theme = true;
+        configuration.save().unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        fs::remove_file(path).unwrap();
+
+        let latest: toml::Table = toml::from_str(&latest).unwrap();
+        let saved: toml::Table = toml::from_str(&saved).unwrap();
+        assert_eq!(saved["dark_theme"].as_bool(), Some(true));
+        assert_eq!(saved.get("gui"), latest.get("gui"));
+        assert_eq!(saved["render_han"].as_bool(), Some(true));
+    }
 }
