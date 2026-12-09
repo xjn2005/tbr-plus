@@ -92,9 +92,12 @@ cargo fmt --check
 cargo test --locked --no-default-features
 cargo test --locked --all-features
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo audit --deny yanked
 ```
 
-后两项需要 GTK 开发环境。终端界面需要在交互式终端中运行。
+全功能测试和 Clippy 需要 GTK 开发环境。`cargo audit` 需要先安装 `cargo-audit`。终端界面需要在交互式终端中运行。
+
+CI 将格式、Clippy、两种功能组合测试、Linux / Windows 终端构建和依赖审计拆为 7 个独立任务。依赖修复和剩余维护警告见 [依赖审计报告](docs/research/2026-12-09-dependency-audit.md)。
 
 ## 本地优先
 
