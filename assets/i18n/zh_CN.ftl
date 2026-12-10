@@ -8,6 +8,7 @@ settings-render-label = 渲染方式
 render-han = 直排
 render-xi = 横排
 sidebar = 显示侧边栏
+sidebar-navigation = 侧栏内容
 sidebar-position = 侧边栏位置
 sidebar-left = 左
 sidebar-top = 上

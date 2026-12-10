@@ -23,7 +23,7 @@ use crate::config::{Configuration, PathConfig, SidebarPosition};
 use crate::gui::font::UserFonts;
 use crate::gui::{
     DICT_FILE_EXTENSIONS, FONT_FILE_EXTENSIONS, GuiContext, IconMap, MAX_FONT_SIZE, MIN_FONT_SIZE,
-    MODIFIER_NONE, alert, create_button, font, set_sidebar_position, sidebar_updated,
+    MODIFIER_NONE, alert, create_button, font, set_sidebar_position,
 };
 
 const SIDEBAR_POSITIONS: [SidebarPosition; 2] = [SidebarPosition::Left, SidebarPosition::Top];
@@ -718,7 +718,7 @@ fn apply_settings(
         set_sidebar_position(gc, &configuration.gui.sidebar_position);
         let position = gc.paned.position();
         if position > 0 {
-            sidebar_updated(&mut configuration, &mut gc.dm_mut(), position);
+            configuration.gui.sidebar_size = position as u32;
             redraw = true;
         }
     }

@@ -97,6 +97,8 @@ cargo audit --deny yanked
 
 全功能测试和 Clippy 需要 GTK 开发环境。`cargo audit` 需要先安装 `cargo-audit`。终端界面需要在交互式终端中运行。
 
+GUI 布局测试还需要显示环境。Linux 无桌面环境下可安装 Xvfb，并运行 `xvfb-run -a cargo test --locked --all-features`。测试覆盖窄侧栏、浅深色主题和控件边界，预览截图输出到 `target/gui-preview/`。
+
 CI 将格式、Clippy、两种功能组合测试、Linux / Windows 终端构建和依赖审计拆为 7 个独立任务。依赖修复和剩余维护警告见 [依赖审计报告](docs/research/2026-12-09-dependency-audit.md)。
 
 ## 本地优先

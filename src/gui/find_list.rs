@@ -71,6 +71,8 @@ impl FindList {
             .placeholder_text(i18n.msg("find-text").as_ref())
             .activates_default(true)
             .enable_undo(true)
+            .width_chars(1)
+            .max_width_chars(24)
             .hexpand(true)
             .build();
         let start_icon = load_button_image("find-start.svg", icons, false);
@@ -78,28 +80,33 @@ impl FindList {
         let ctrl_btn = Button::builder()
             .child(&start_icon)
             .focus_on_click(false)
-            .focusable(false)
             .build();
         ctrl_btn.set_tooltip_text(Some(&i18n.msg("find-toggle-tooltip")));
         let all_book = CheckButton::builder()
             .label(i18n.msg("find-all-book"))
             .tooltip_text(i18n.msg("find-all-book-tooltip"))
+            .halign(Align::Start)
             .build();
         let input_box = gtk4::Box::builder()
             .orientation(Orientation::Horizontal)
-            .spacing(0)
+            .spacing(6)
             .hexpand(true)
             .build();
-        input_box.append(&all_book);
         input_box.append(&input);
         input_box.append(&ctrl_btn);
 
         let container = gtk4::Box::builder()
             .orientation(Orientation::Vertical)
-            .spacing(0)
+            .spacing(10)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
             .vexpand(true)
             .build();
+        container.add_css_class("reader-panel");
         container.append(&input_box);
+        container.append(&all_book);
         container.append(
             &gtk4::ScrolledWindow::builder()
                 .child(&list)

@@ -1093,6 +1093,29 @@ pub fn update_css(css_provider: &CssProvider, colors: &Colors) {
                 box-shadow: none;
             }}
 
+            .reader-sidebar {{
+                background-color: {surface};
+                border-right: 1px solid {border};
+            }}
+
+            .sidebar-navigation, .reader-status {{
+                border-bottom: 1px solid {border};
+            }}
+
+            .reader-status {{
+                color: {muted};
+                border-top: 1px solid {border};
+                border-bottom: none;
+            }}
+
+            .sidebar-switcher > button {{
+                background-color: {raised};
+                background-image: none;
+                color: {text};
+                border: 1px solid {border};
+                box-shadow: none;
+            }}
+
             scrolledwindow, viewport, list, .boxed-list {{
                 background-color: {surface};
                 color: {text};

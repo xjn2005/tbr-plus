@@ -67,13 +67,21 @@ impl ChapterList {
             .placeholder_text(i18n.msg("filter-chapter").as_ref())
             .activates_default(true)
             .enable_undo(true)
+            .width_chars(1)
+            .max_width_chars(24)
+            .hexpand(true)
             .build();
         let filter_pattern = Rc::new(RefCell::new(String::new()));
         let container = gtk4::Box::builder()
             .orientation(Orientation::Vertical)
-            .spacing(0)
+            .spacing(10)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
             .vexpand(true)
             .build();
+        container.add_css_class("reader-panel");
         container.append(&filter_input);
         container.append(
             &gtk4::ScrolledWindow::builder()

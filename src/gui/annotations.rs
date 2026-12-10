@@ -1,10 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gtk4::pango::{EllipsizeMode, WrapMode as PangoWrapMode};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, Label, ListBox, ListBoxRow, Orientation, Popover,
-    ScrolledWindow, TextView, WrapMode,
+    Align, Box as GtkBox, Button, Entry, Label, ListBox, ListBoxRow, Orientation, PolicyType,
+    Popover, ScrolledWindow, TextView, WrapMode,
 };
 
 use crate::annotations::{Annotation, AnnotationColor};
@@ -22,6 +23,7 @@ pub(super) struct AnnotationPanel {
     list: ListBox,
     annotations: Rc<RefCell<Vec<Annotation>>>,
     export: Button,
+    count: Label,
     jump_callback: Rc<RefCell<Option<std::boxed::Box<dyn Fn(Annotation)>>>>,
     action_callback: Rc<RefCell<Option<std::boxed::Box<dyn Fn(Annotation, AnnotationAction)>>>>,
 }
@@ -36,22 +38,26 @@ impl AnnotationPanel {
             .margin_start(12)
             .margin_end(12)
             .build();
+        root.add_css_class("reader-panel");
 
         let header = GtkBox::new(Orientation::Horizontal, 8);
-        let title = Label::builder()
-            .label("批注")
-            .halign(Align::Start)
+        header.add_css_class("panel-heading");
+        let count = Label::builder()
+            .label("0 条批注")
+            .ellipsize(EllipsizeMode::End)
+            .xalign(0.0)
             .hexpand(true)
             .build();
-        title.add_css_class("heading");
+        count.add_css_class("dim-label");
         let export = Button::with_label("导出 Markdown");
         export.add_css_class("flat");
-        header.append(&title);
+        header.append(&count);
         header.append(&export);
         root.append(&header);
 
         let list = ListBox::new();
         list.add_css_class("boxed-list");
+        list.add_css_class("panel-list");
         let annotations = Rc::new(RefCell::new(Vec::<Annotation>::new()));
         let jump_callback: Rc<RefCell<Option<std::boxed::Box<dyn Fn(Annotation)>>>> =
             Rc::new(RefCell::new(None));
@@ -72,7 +78,7 @@ impl AnnotationPanel {
         let scroll = ScrolledWindow::builder()
             .child(&list)
             .vexpand(true)
-            .min_content_width(260)
+            .hscrollbar_policy(PolicyType::Never)
             .build();
         root.append(&scroll);
 
@@ -81,6 +87,7 @@ impl AnnotationPanel {
             list,
             annotations,
             export,
+            count,
             jump_callback,
             action_callback,
         }
@@ -103,6 +110,8 @@ impl AnnotationPanel {
     }
 
     pub(super) fn set_annotations(&self, annotations: Vec<Annotation>) {
+        self.count
+            .set_label(&format!("{} 条批注", annotations.len()));
         while let Some(child) = { self.list.first_child() } {
             self.list.remove(&child);
         }
@@ -110,7 +119,9 @@ impl AnnotationPanel {
             let empty = Label::builder()
                 .label("选中一段文字，留下值得回来的痕迹。")
                 .wrap(true)
-                .halign(Align::Start)
+                .wrap_mode(PangoWrapMode::WordChar)
+                .xalign(0.0)
+                .hexpand(true)
                 .margin_top(16)
                 .margin_bottom(16)
                 .margin_start(8)
@@ -148,14 +159,18 @@ fn annotation_row(
             annotation.anchor.chapter + 1,
             annotation.anchor.line + 1
         ))
-        .halign(Align::Start)
+        .ellipsize(EllipsizeMode::End)
+        .xalign(0.0)
+        .hexpand(true)
         .build();
     location.add_css_class("caption");
     location.add_css_class("dim-label");
     let quote = Label::builder()
         .label(format!("“{}”", annotation.anchor.quote()))
         .wrap(true)
-        .halign(Align::Start)
+        .wrap_mode(PangoWrapMode::WordChar)
+        .xalign(0.0)
+        .hexpand(true)
         .build();
     quote.add_css_class("annotation-quote");
     content.append(&location);
@@ -164,7 +179,9 @@ fn annotation_row(
         let note = Label::builder()
             .label(note)
             .wrap(true)
-            .halign(Align::Start)
+            .wrap_mode(PangoWrapMode::WordChar)
+            .xalign(0.0)
+            .hexpand(true)
             .build();
         note.add_css_class("annotation-note");
         content.append(&note);
@@ -180,12 +197,17 @@ fn annotation_row(
                     .join("  "),
             )
             .wrap(true)
-            .halign(Align::Start)
+            .wrap_mode(PangoWrapMode::WordChar)
+            .xalign(0.0)
+            .hexpand(true)
             .build();
         tags.add_css_class("accent");
         content.append(&tags);
     }
-    let actions = GtkBox::new(Orientation::Horizontal, 4);
+    let actions = GtkBox::new(Orientation::Vertical, 4);
+    actions.add_css_class("annotation-actions");
+    let primary_actions = GtkBox::new(Orientation::Horizontal, 4);
+    let secondary_actions = GtkBox::new(Orientation::Horizontal, 4);
     let edit = Button::with_label("编辑");
     let star = Button::with_label(if annotation.starred {
         "★ 已收藏"
@@ -219,10 +241,12 @@ fn annotation_row(
             }
         });
     }
-    actions.append(&edit);
-    actions.append(&star);
-    actions.append(&pending);
-    actions.append(&delete);
+    primary_actions.append(&edit);
+    primary_actions.append(&star);
+    secondary_actions.append(&pending);
+    secondary_actions.append(&delete);
+    actions.append(&primary_actions);
+    actions.append(&secondary_actions);
     content.append(&actions);
     let row = ListBoxRow::builder().child(&content).build();
     row.add_css_class("annotation-card");
@@ -260,8 +284,10 @@ fn show_composer(
         .build();
     let hint = Label::builder()
         .label("保存高亮，可选地写下想法和标签。")
-        .halign(Align::Start)
         .wrap(true)
+        .wrap_mode(PangoWrapMode::WordChar)
+        .xalign(0.0)
+        .hexpand(true)
         .build();
     hint.add_css_class("dim-label");
     let note = TextView::builder()

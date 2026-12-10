@@ -57,8 +57,13 @@ jobs:
           key: test-${{ matrix.features }}
       - name: Install GTK development files
         if: matrix.features == 'all-features'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libpango1.0-dev pkg-config
-      - run: cargo test --locked --${{ matrix.features }}
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libpango1.0-dev pkg-config xvfb
+      - name: Test desktop and layout
+        if: matrix.features == 'all-features'
+        run: xvfb-run -a cargo test --locked --all-features
+      - name: Test terminal
+        if: matrix.features == 'no-default-features'
+        run: cargo test --locked --no-default-features
 
   terminal-build:
     name: Terminal build (${{ matrix.os }})

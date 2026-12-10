@@ -23,7 +23,8 @@ use gtk4::graphene::Point;
 use gtk4::prelude::{
     ActionExt, ActionMapExt, ApplicationExt, ApplicationExtManual, BoxExt, ButtonExt, DisplayExt,
     DrawingAreaExt, EditableExt, EventControllerExt, FileExt, GtkApplicationExt, GtkWindowExt, IsA,
-    NativeExt, OrientableExt, PopoverExt, SeatExt, SurfaceExt, ToggleButtonExt, WidgetExt,
+    NativeExt, OrientableExt, PopoverExt, SeatExt, SelectionModelExt, SurfaceExt, ToggleButtonExt,
+    WidgetExt,
 };
 use gtk4::{
     AlertDialog, Align, Application, ApplicationWindow, Button, CssProvider, DropTarget,
@@ -65,6 +66,8 @@ mod dict;
 mod find_list;
 mod font;
 mod history;
+#[cfg(test)]
+mod layout_tests;
 mod library_search;
 mod math;
 mod render;
@@ -76,7 +79,7 @@ const MODIFIER_CTRL_SHIFT: ModifierType =
     ModifierType::CONTROL_MASK.union(ModifierType::SHIFT_MASK);
 
 const APP_ID: &str = "net.lzrj.tbrplus";
-const ICON_SIZE: i32 = 32;
+const ICON_SIZE: i32 = 20;
 const INLINE_ICON_SIZE: i32 = 16;
 const MIN_FONT_SIZE: u8 = 20;
 const MAX_FONT_SIZE: u8 = 50;
@@ -992,10 +995,7 @@ fn setup_sidebar(
     );
     stack.set_visible_child(&chapter_list_view);
 
-    let sidebar_tab_switch = gtk4::StackSwitcher::builder().stack(stack).build();
-    let sidebar = gtk4::Box::new(Orientation::Vertical, 0);
-    sidebar.append(&sidebar_tab_switch);
-    sidebar.append(&gc.sidebar_stack);
+    let sidebar = create_sidebar(stack, &i18n.msg("sidebar-navigation"));
 
     let sidebar_position = &gc.cfg().gui.sidebar_position;
     set_sidebar_position(gc, sidebar_position);
@@ -1003,24 +1003,57 @@ fn setup_sidebar(
     let paned = &gc.paned;
     paned.set_start_child(Some(&sidebar));
     paned.set_end_child(Some(view));
+    paned.set_resize_start_child(false);
+    paned.set_shrink_start_child(false);
+    sidebar.set_visible(false);
     paned.set_position(0);
 
     let gc = gc.clone();
     paned.connect_position_notify(move |paned| {
         let position = paned.position();
         if position > 0 {
-            sidebar_updated(&mut gc.cfg_mut(), &mut gc.dm_mut(), position)
+            gc.cfg_mut().gui.sidebar_size = position as u32;
         }
     });
 }
 
-fn sidebar_updated(
-    configuration: &mut Configuration,
-    dictionary_manager: &mut DictionaryManager,
-    position: i32,
-) {
-    configuration.gui.sidebar_size = position as u32;
-    dictionary_manager.resize(position, None);
+fn create_sidebar(stack: &Stack, tooltip: &str) -> gtk4::Box {
+    stack.set_hhomogeneous(false);
+    stack.set_vhomogeneous(false);
+    stack.set_vexpand(true);
+    let pages = stack.pages();
+    let selector = gtk4::DropDown::new(
+        Some(pages.clone()),
+        Some(gtk4::PropertyExpression::new(
+            gtk4::StackPage::static_type(),
+            None::<&gtk4::Expression>,
+            "title",
+        )),
+    );
+    selector.set_tooltip_text(Some(tooltip));
+    selector.set_hexpand(true);
+    selector.set_selected(pages.selection().minimum());
+    selector.add_css_class("sidebar-switcher");
+    selector.connect_selected_notify(move |selector| {
+        if !pages.is_selected(selector.selected()) {
+            pages.select_item(selector.selected(), true);
+        }
+    });
+    let weak_selector = selector.downgrade();
+    stack.pages().connect_selection_changed(move |pages, _, _| {
+        if let Some(selector) = weak_selector.upgrade() {
+            selector.set_selected(pages.selection().minimum());
+        }
+    });
+    let navigation = gtk4::Box::new(Orientation::Horizontal, 0);
+    navigation.add_css_class("sidebar-navigation");
+    navigation.append(&selector);
+    let sidebar = gtk4::Box::new(Orientation::Vertical, 0);
+    sidebar.add_css_class("reader-sidebar");
+    sidebar.set_width_request(260);
+    sidebar.append(&navigation);
+    sidebar.append(stack);
+    sidebar
 }
 
 #[inline]
@@ -1122,12 +1155,16 @@ fn setup_window(
     find_entry: SearchEntry,
 ) {
     let header_bar = HeaderBar::new();
-    header_bar.set_height_request(32);
     header_bar.pack_start(&toolbar);
-    header_bar.pack_end(&gc.status_bar);
+    header_bar.pack_end(&search_box);
     let window = &gc.window;
     window.set_titlebar(Some(&header_bar));
-    window.set_child(Some(&gc.paned));
+    gc.paned.set_vexpand(true);
+    gc.status_bar.add_css_class("reader-status");
+    let content = gtk4::Box::new(Orientation::Vertical, 0);
+    content.append(&gc.paned);
+    content.append(&gc.status_bar);
+    window.set_child(Some(&content));
     window.set_default_widget(Some(&view));
     window.set_focus(Some(&view));
     window.add_css_class("main-window");
@@ -1309,7 +1346,10 @@ fn setup_toolbar(
 ) -> (gtk4::Box, SearchEntry) {
     let i18n = &gc.i18n;
 
-    let toolbar = gtk4::Box::builder().css_classes(vec!["toolbar"]).build();
+    let toolbar = gtk4::Box::builder()
+        .spacing(4)
+        .css_classes(vec!["reader-toolbar"])
+        .build();
 
     let sidebar_button = &gc.sidebar_btn;
     {
@@ -1364,8 +1404,9 @@ fn setup_toolbar(
         .placeholder_text(i18n.msg("search-hint"))
         .activates_default(true)
         .enable_undo(true)
+        .width_chars(12)
+        .max_width_chars(24)
         .build();
-    toolbar.append(&search_box);
 
     (toolbar, search_box)
 }
@@ -1585,15 +1626,28 @@ fn setup_main_menu(
 
 #[inline]
 fn load_button_image(name: &str, icons: &IconMap, inline: bool) -> Image {
-    let texture = icons.get(name).unwrap();
-    let image = Image::from_paintable(Some(texture));
-    if inline {
-        image.set_width_request(INLINE_ICON_SIZE);
-        image.set_height_request(INLINE_ICON_SIZE);
+    let symbolic = match name {
+        "menu.svg" => Some("open-menu-symbolic"),
+        "sidebar.svg" => Some("sidebar-show-symbolic"),
+        "search.svg" | "find-start.svg" => Some("edit-find-symbolic"),
+        "find-stop.svg" => Some("process-stop-symbolic"),
+        "backward.svg" | "backward_disabled.svg" => Some("go-previous-symbolic"),
+        "forward.svg" | "forward_disabled.svg" => Some("go-next-symbolic"),
+        "add.svg" => Some("list-add-symbolic"),
+        "remove.svg" => Some("list-remove-symbolic"),
+        _ => None,
+    };
+    let image = if let Some(symbolic) = symbolic {
+        Image::from_icon_name(symbolic)
     } else {
-        image.set_width_request(ICON_SIZE);
-        image.set_height_request(ICON_SIZE);
+        Image::from_paintable(Some(icons.get(name).unwrap()))
+    };
+    image.set_pixel_size(if inline { INLINE_ICON_SIZE } else { ICON_SIZE });
+    if name.ends_with("_disabled.svg") {
+        image.set_opacity(0.35);
     }
+    image.set_halign(Align::Center);
+    image.set_valign(Align::Center);
     image
 }
 
@@ -1619,7 +1673,6 @@ fn create_toggle_button(
     ToggleButton::builder()
         .child(&image)
         .focus_on_click(false)
-        .focusable(false)
         .tooltip_text(tooltip)
         .active(active)
         .build()
@@ -1631,7 +1684,6 @@ fn create_button(name: &str, tooltip: Option<&str>, icons: &IconMap, inline: boo
     let button = Button::builder()
         .child(&image)
         .focus_on_click(false)
-        .focusable(false)
         .build();
     button.set_tooltip_text(tooltip);
 
@@ -1753,9 +1805,8 @@ impl GuiContext {
     ) {
         let window = ApplicationWindow::builder()
             .application(app)
-            .default_width(800)
-            .default_height(600)
-            .maximized(true)
+            .default_width(1100)
+            .default_height(760)
             .title(package_name!())
             .build();
 
@@ -1773,17 +1824,18 @@ impl GuiContext {
         let status_msg = controller.status().to_string();
         let status_bar = Label::builder()
             .label(&status_msg)
-            .max_width_chars(50)
-            .ellipsize(EllipsizeMode::Start)
+            .max_width_chars(1)
+            .ellipsize(EllipsizeMode::End)
             .tooltip_text(&status_msg)
-            .halign(Align::End)
+            .halign(Align::Fill)
+            .xalign(0.0)
             .hexpand(true)
             .build();
 
         find_list.set_inner_book(controller.reading.inner_book);
 
         let paned = Paned::new(Orientation::Horizontal);
-        let sidebar_stack = Stack::builder().vexpand(true).build();
+        let sidebar_stack = Stack::new();
         let sidebar_btn = create_toggle_button(false, "sidebar.svg", SIDEBAR_KEY, &icons, &i18n);
         let theme_action = create_toggle_action(THEME_KEY);
         let custom_color_action = create_toggle_action(CUSTOM_COLOR_KEY);
@@ -2062,6 +2114,9 @@ impl GuiContext {
             (false, 0)
         };
         self.sidebar_btn.set_active(on);
+        if let Some(sidebar) = paned.start_child() {
+            sidebar.set_visible(on);
+        }
         paned.set_position(position);
     }
 

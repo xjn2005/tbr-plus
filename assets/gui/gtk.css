@@ -1,61 +1,93 @@
 book-view:focus-visible {
-	outline-style: dashed;
-	outline-offset: -3px;
-	outline-width: 3px;
+	outline-style: solid;
+	outline-offset: -2px;
+	outline-width: 2px;
 }
 
 button.inline {
-	padding: 0;
-	min-height: 16px;
+	padding: 4px;
+	min-height: 20px;
+	min-width: 20px;
 }
 
 box.book-name {
-	font-size: large;
+	font-weight: 600;
 }
 
 window.main-window {
 	padding: 0;
 }
 
-headerbar entry,
-headerbar spinbutton,
-headerbar button,
-headerbar separator {
-	margin-top: 0; /* same as headerbar side padding for nicer proportions */
-	margin-bottom: 0;
+window.main-window headerbar {
+	min-height: 40px;
+	padding: 6px 10px;
 }
 
-headerbar {
+.reader-toolbar button {
+	min-width: 24px;
 	min-height: 24px;
-	padding-top: 0;
-	padding-bottom: 0;
-	padding-left: 2px; /* same as children vertical margins for nicer proportions */
-	padding-right: 2px;
-	margin: 0; /* same as headerbar side padding for nicer proportions */
+	padding: 5px;
+	border-radius: 6px;
 }
 
-headerbar box.start button {
-	padding-top: 0;
-	padding-bottom: 0;
-	padding-left: 0;
-	padding-right: 0;
+.sidebar-navigation {
+	padding: 12px;
 }
 
-headerbar box {
-	padding-top: 0;
-	padding-bottom: 0;
-	padding-left: 0;
-	padding-right: 0;
+.reader-sidebar {
+	font-size: 13px;
+}
+
+.panel-heading label {
+	font-size: 12px;
+}
+
+.reader-sidebar label.caption {
+	font-size: 12px;
+}
+
+.sidebar-switcher > button {
+	min-height: 24px;
+	padding: 5px 10px;
+	border-radius: 6px;
+}
+
+.reader-panel searchentry {
+	min-width: 0;
+	min-height: 26px;
+	padding: 4px 8px;
+	border-radius: 6px;
+}
+
+.reader-panel scrolledwindow,
+.panel-list {
+	border: none;
+	box-shadow: none;
+}
+
+.panel-heading {
+	min-height: 32px;
+}
+
+.reader-status {
+	font-size: 12px;
+	padding: 6px 12px;
+}
+
+.annotation-actions button {
+	min-height: 26px;
+	padding: 3px 8px;
+	border-radius: 5px;
 }
 
 .annotation-card {
-	margin: 4px;
+	margin: 4px 0;
 	border-radius: 8px;
 }
 
 .annotation-quote {
-	font-weight: 600;
-	line-height: 1.35;
+	font-weight: 500;
+	line-height: 1.5;
 }
 
 .annotation-note {
@@ -77,6 +109,6 @@ headerbar box {
 .annotation-color-red { background-color: alpha(#c9877f, 0.24); }
 
 .library-search-card {
-	margin: 4px;
+	margin: 4px 0;
 	border-radius: 8px;
 }

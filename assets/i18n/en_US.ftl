@@ -8,6 +8,7 @@ settings-render-label = Render mode
 render-han = Han
 render-xi = Horizontal
 sidebar = Show sidebar
+sidebar-navigation = Sidebar content
 sidebar-position = Sidebar position
 sidebar-left = Left
 sidebar-top = Top

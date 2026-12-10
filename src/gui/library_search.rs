@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gtk4::pango::{EllipsizeMode, WrapMode};
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Label, ListBox, Orientation, ScrolledWindow, SearchEntry};
+use gtk4::{Box as GtkBox, Label, ListBox, Orientation, PolicyType, ScrolledWindow, SearchEntry};
 
 use crate::library::SearchHit;
 
@@ -25,11 +26,15 @@ impl LibrarySearchPanel {
             .margin_start(12)
             .margin_end(12)
             .build();
+        root.add_css_class("reader-panel");
         let entry = SearchEntry::builder()
             .placeholder_text("搜索整个书库、批注或标签")
+            .width_chars(1)
+            .hexpand(true)
             .build();
         let list = ListBox::new();
         list.add_css_class("boxed-list");
+        list.add_css_class("panel-list");
         let hits = Rc::new(RefCell::new(vec![]));
         let search_callback = Rc::new(RefCell::new(None::<SearchCallback>));
         let jump_callback = Rc::new(RefCell::new(None::<JumpCallback>));
@@ -56,7 +61,13 @@ impl LibrarySearchPanel {
             });
         }
         root.append(&entry);
-        root.append(&ScrolledWindow::builder().child(&list).vexpand(true).build());
+        root.append(
+            &ScrolledWindow::builder()
+                .child(&list)
+                .hscrollbar_policy(PolicyType::Never)
+                .vexpand(true)
+                .build(),
+        );
         Self {
             root,
             search_callback,
@@ -85,7 +96,9 @@ fn set_hits(list: &ListBox, hits: &Rc<RefCell<Vec<SearchHit>>>, results: Vec<Sea
         let label = Label::builder()
             .label("没有匹配；继续读下去，书库会逐章建立索引。")
             .wrap(true)
-            .halign(Align::Start)
+            .wrap_mode(WrapMode::WordChar)
+            .xalign(0.0)
+            .hexpand(true)
             .build();
         label.add_css_class("dim-label");
         list.append(&label);
@@ -100,15 +113,21 @@ fn set_hits(list: &ListBox, hits: &Rc<RefCell<Vec<SearchHit>>>, results: Vec<Sea
                 .margin_end(12)
                 .build();
             card.add_css_class("library-search-card");
+            let title_text = format!("{} · {}", hit.book_title, hit.chapter);
             let title = Label::builder()
-                .label(format!("{} · {}", hit.book_title, hit.chapter))
-                .halign(Align::Start)
+                .label(&title_text)
+                .tooltip_text(&title_text)
+                .ellipsize(EllipsizeMode::End)
+                .xalign(0.0)
+                .hexpand(true)
                 .build();
             title.add_css_class("caption");
             let body = Label::builder()
                 .label(format!("… {} …", hit.body))
                 .wrap(true)
-                .halign(Align::Start)
+                .wrap_mode(WrapMode::WordChar)
+                .xalign(0.0)
+                .hexpand(true)
                 .build();
             card.append(&title);
             card.append(&body);
@@ -116,7 +135,9 @@ fn set_hits(list: &ListBox, hits: &Rc<RefCell<Vec<SearchHit>>>, results: Vec<Sea
                 let note = Label::builder()
                     .label(format!("我的批注：{note}"))
                     .wrap(true)
-                    .halign(Align::Start)
+                    .wrap_mode(WrapMode::WordChar)
+                    .xalign(0.0)
+                    .hexpand(true)
                     .build();
                 note.add_css_class("accent");
                 card.append(&note);

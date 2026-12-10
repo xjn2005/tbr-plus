@@ -19,7 +19,7 @@ use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib;
 use gtk4::glib::closure_local;
 use gtk4::prelude::{BoxExt, ButtonExt, DrawingAreaExt, EditableExt, ObjectExt, WidgetExt};
-use gtk4::{Button, EventControllerKey, Orientation, ScrolledWindow, SearchEntry};
+use gtk4::{Button, EventControllerKey, Orientation, PolicyType, ScrolledWindow, SearchEntry};
 use indexmap::IndexSet;
 use stardict::{StarDict, WordDefinition};
 use std::borrow::Cow;
@@ -296,14 +296,32 @@ impl DictionaryManager {
             .placeholder_text(i18n.msg("lookup-dictionary").as_ref())
             .activates_default(true)
             .enable_undo(true)
+            .width_chars(1)
+            .max_width_chars(24)
+            .hexpand(true)
             .build();
-        let toolbar = gtk4::Box::new(Orientation::Horizontal, 0);
+        let toolbar = gtk4::Box::new(Orientation::Horizontal, 6);
         toolbar.append(&backward_btn);
         toolbar.append(&forward_btn);
         toolbar.append(&lookup_input);
-        let dict_box = gtk4::Box::new(Orientation::Vertical, 0);
+        let dict_box = gtk4::Box::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(10)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .vexpand(true)
+            .build();
+        dict_box.add_css_class("reader-panel");
         dict_box.append(&toolbar);
-        dict_box.append(&ScrolledWindow::builder().child(&view).vexpand(true).build());
+        dict_box.append(
+            &ScrolledWindow::builder()
+                .child(&view)
+                .hscrollbar_policy(PolicyType::Never)
+                .vexpand(true)
+                .build(),
+        );
 
         book.reload(dictionary_paths, cache_dict);
         drop(book);
