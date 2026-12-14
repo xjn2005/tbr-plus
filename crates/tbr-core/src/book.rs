@@ -28,11 +28,11 @@ use crate::container::BookContent;
 use crate::container::BookContent::{Buf, File, Path};
 use crate::controller::{HighlightInfo, HighlightMode};
 #[cfg(feature = "gui")]
-use crate::gui::HtmlFonts;
+use crate::font::HtmlFonts;
 #[cfg(feature = "gui")]
 use crate::html_parser::{BlockStyle, BorderLines, FontScale, FontWeight, TextDecoration};
 use crate::html_parser::{ImageStyle, TextStyle};
-use crate::terminal::Listable;
+use crate::list::Listable;
 
 mod epub;
 mod haodoo;
@@ -706,6 +706,9 @@ impl BookLoader {
                 };
                 reading.chapter = book.current_chapter();
                 let lines = book.lines();
+                if lines.is_empty() {
+                    return Err(anyhow!(EMPTY_CHAPTER_CONTENT));
+                }
                 if reading.line >= lines.len() {
                     reading.line = lines.len() - 1;
                 }

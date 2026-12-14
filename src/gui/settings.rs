@@ -87,7 +87,12 @@ fn append_color_btn(
     settings: &gtk4::Box,
     i18n: &I18n,
 ) -> ColorDialogButton {
-    let rgba = color.into();
+    let rgba = gtk4::gdk::RGBA::new(
+        color.r() as f32 / 255.,
+        color.g() as f32 / 255.,
+        color.b() as f32 / 255.,
+        color.a() as f32 / 255.,
+    );
     let btn = ColorDialogButton::builder()
         .dialog(color_dialog)
         .rgba(&rgba)
@@ -466,13 +471,13 @@ where
             } else {
                 None
             };
-            let color_color = Color32::from(color_color_btn.rgba());
-            let color_background = Color32::from(color_background_btn.rgba());
-            let color_highlight = Color32::from(color_highlight_btn.rgba());
-            let color_highlight_background = Color32::from(color_highlight_background_btn.rgba());
-            let color_link = Color32::from(color_link_btn.rgba());
-            let color_matched = Color32::from(color_matched_btn.rgba());
-            let color_matched_background = Color32::from(color_matched_background_btn.rgba());
+            let color_color = from_rgba(color_color_btn.rgba());
+            let color_background = from_rgba(color_background_btn.rgba());
+            let color_highlight = from_rgba(color_highlight_btn.rgba());
+            let color_highlight_background = from_rgba(color_highlight_background_btn.rgba());
+            let color_link = from_rgba(color_link_btn.rgba());
+            let color_matched = from_rgba(color_matched_btn.rgba());
+            let color_matched_background = from_rgba(color_matched_background_btn.rgba());
             let params = SettingsParam {
                 render_han,
                 locale,
@@ -872,4 +877,13 @@ mod imp {
     }
 
     impl ObjectImpl for PathConfigEntry {}
+}
+
+fn from_rgba(rgba: gtk4::gdk::RGBA) -> Color32 {
+    Color32::from_rgba_premultiplied(
+        (rgba.red() * 255.) as u8,
+        (rgba.green() * 255.) as u8,
+        (rgba.blue() * 255.) as u8,
+        (rgba.alpha() * 255.) as u8,
+    )
 }

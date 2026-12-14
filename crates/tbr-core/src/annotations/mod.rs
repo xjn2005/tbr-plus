@@ -3,9 +3,9 @@ mod export;
 mod model;
 mod store;
 
-pub(crate) use anchor::Anchor;
-pub(crate) use export::export_book;
-pub(crate) use model::{
+pub use anchor::Anchor;
+pub use export::export_book;
+pub use model::{
     Annotation, AnnotationColor, AnnotationStatus, BookId, BookMetadata, NewAnnotation,
 };
-pub(crate) use store::AnnotationStore;
+pub use store::AnnotationStore;

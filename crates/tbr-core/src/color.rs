@@ -1,9 +1,5 @@
 // copy from egui/ecolor
 
-#[cfg(feature = "gui")]
-use gtk4::cairo::Context as CairoContext;
-#[cfg(feature = "gui")]
-use gtk4::gdk::RGBA;
 use serde_derive::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
@@ -121,41 +117,6 @@ impl Color32 {
 
             Self::from_rgba_premultiplied(r, g, b, a)
         }
-    }
-
-    #[inline(always)]
-    #[cfg(feature = "gui")]
-    pub fn apply(&self, cairo: &CairoContext) {
-        cairo.set_source_rgba(
-            self.r() as f64 / 255.,
-            self.g() as f64 / 255.,
-            self.b() as f64 / 255.,
-            self.a() as f64 / 255.,
-        )
-    }
-}
-
-#[cfg(feature = "gui")]
-impl From<Color32> for RGBA {
-    fn from(val: Color32) -> Self {
-        RGBA::new(
-            val.r() as f32 / 255.,
-            val.g() as f32 / 255.,
-            val.b() as f32 / 255.,
-            val.a() as f32 / 255.,
-        )
-    }
-}
-
-#[cfg(feature = "gui")]
-impl From<RGBA> for Color32 {
-    fn from(rgba: RGBA) -> Self {
-        Color32::from_rgba_premultiplied(
-            (rgba.red() * 255.) as u8,
-            (rgba.green() * 255.) as u8,
-            (rgba.blue() * 255.) as u8,
-            (rgba.alpha() * 255.) as u8,
-        )
     }
 }
 

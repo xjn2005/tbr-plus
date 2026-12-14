@@ -3,6 +3,7 @@ use cursive::Cursive;
 use cursive::event::Key::Esc;
 use cursive::traits::Scrollable;
 use cursive::views::{Dialog, OnEventView, SelectView};
+pub use tbr_core::list::ListIterator;
 
 pub(crate) fn list_dialog<'a, F, I, T: Listable>(
     title: &str,
@@ -39,34 +40,4 @@ where
         .on_event(Esc, |s| {
             s.pop_layer();
         })
-}
-
-pub struct ListIterator<F, T>
-where
-    F: Fn(usize) -> Option<T>,
-{
-    index: usize,
-    mapper: F,
-}
-
-impl<F, T> ListIterator<F, T>
-where
-    F: Fn(usize) -> Option<T>,
-{
-    pub fn new(mapper: F) -> Self {
-        ListIterator { index: 0, mapper }
-    }
-}
-
-impl<F, T> Iterator for ListIterator<F, T>
-where
-    F: Fn(usize) -> Option<T>,
-{
-    type Item = T;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let ret = (self.mapper)(self.index)?;
-        self.index += 1;
-        Some(ret)
-    }
 }

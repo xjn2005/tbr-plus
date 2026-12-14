@@ -1,3 +1,9 @@
+[workspace]
+members = ["crates/tbr-core"]
+default-members = [".", "crates/tbr-core"]
+exclude = ["apps/desktop/src-tauri"]
+resolver = "3"
+
 [package]
 name = "tbr-plus"
 description = "A local-first reader for books worth returning to"
@@ -13,15 +19,14 @@ edition = "2024"
 [features]
 default = ["gui"]
 gui = [
+    "tbr-core/gui",
+    "dep:fontdb",
     "i18n",
     "dict",
     "open",
     "dep:gtk4",
     "dep:pangocairo",
-    "dep:ab_glyph",
     "dep:resvg",
-    "dep:fontdb",
-    "dep:ouroboros",
     "dep:glib-unix",
 ]
 i18n = ["dep:fluent", "dep:unic-langid", "dep:sys-locale"]
@@ -39,30 +44,14 @@ glib-unix = { version = "0.22", optional = true }
 winres = "0.1"
 
 [dependencies]
+tbr-core = { path = "crates/tbr-core" }
 anyhow = "1.0"
-rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
 clap = { version = "4.2", features = ["derive"] }
 dirs = "5.0"
-serde = { version = "1.0", features = ["derive"] }
-serde_derive = "1.0"
-toml = "0.8"
 rust-embed = { version = "8.0", features = ["include-exclude"] }
-quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
 unicode-width = "0.1"
 fancy-regex = "0.13"
-chardetng = "0.1"
-encoding_rs = "0.8"
-zip = "9.0.5"
-lexical-sort = "0.3"
 elsa = "1.8"
-bitflags = "2.5"
-sha2 = "0.10"
-
-# scraper need v0.11
-markup5ever = "0.11"
-scraper = "=0.19.0"
-lightningcss = { version = "=1.0.0-alpha.55", default-features = false, features = ["grid"] }
-ego-tree = "0.6"
 indexmap = "2.0"
 
 fluent = { version = "0.16", optional = true }
@@ -71,10 +60,8 @@ sys-locale = { version = "0.3", optional = true }
 
 gtk4 = { version = "0.11", features = ["v4_12"], optional = true }
 pangocairo = { version = "0.22", optional = true }
-ab_glyph = { version = "0.2", optional = true }
-resvg = { version = "0.41", optional = true }
 fontdb = { version = "0.16", optional = true }
-ouroboros = { version = "0.18", optional = true }
+resvg = { version = "0.41", optional = true }
 
 stardict = { version = "=0.2.2", optional = true }
 html-escape = { version = "0.2", optional = true }

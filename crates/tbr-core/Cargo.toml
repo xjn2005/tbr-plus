@@ -1,0 +1,48 @@
+[package]
+name = "tbr-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-2.0-only"
+publish = false
+
+[features]
+gui = ["dep:ab_glyph", "dep:fontdb", "dep:ouroboros"]
+
+[dependencies]
+anyhow = "1.0"
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_derive = "1.0"
+toml = "0.8"
+quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
+unicode-width = "0.1"
+fancy-regex = "0.13"
+chardetng = "0.1"
+encoding_rs = "0.8"
+zip = "9.0.5"
+lexical-sort = "0.3"
+elsa = "1.8"
+bitflags = "2.5"
+sha2 = "0.10"
+
+# scraper need v0.11
+markup5ever = "0.11"
+scraper = "=0.19.0"
+lightningcss = { version = "=1.0.0-alpha.55", default-features = false, features = ["grid"] }
+ego-tree = "0.6"
+indexmap = "2.0"
+ab_glyph = { version = "0.2", optional = true }
+fontdb = { version = "0.16", optional = true }
+ouroboros = { version = "0.18", optional = true }
+
+[lints.clippy]
+extra_unused_lifetimes = "allow"
+field_reassign_with_default = "allow"
+needless_range_loop = "allow"
+ptr_arg = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+upper_case_acronyms = "allow"
+vec_init_then_push = "allow"
+while_let_loop = "allow"

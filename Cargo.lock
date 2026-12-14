@@ -3051,19 +3051,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
-name = "tbr-plus"
-version = "2.4.3"
+name = "tbr-core"
+version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
  "bitflags 2.13.2",
  "chardetng",
- "clap",
- "cursive",
- "dirs",
  "ego-tree",
  "elsa",
  "encoding_rs",
+ "fancy-regex",
+ "fontdb",
+ "indexmap",
+ "lexical-sort",
+ "lightningcss",
+ "markup5ever",
+ "ouroboros",
+ "quick-xml",
+ "rusqlite",
+ "scraper",
+ "serde",
+ "serde_derive",
+ "sha2 0.10.9",
+ "toml 0.8.23",
+ "unicode-width 0.1.14",
+ "zip",
+]
+
+[[package]]
+name = "tbr-plus"
+version = "2.4.3"
+dependencies = [
+ "anyhow",
+ "clap",
+ "cursive",
+ "dirs",
+ "elsa",
  "fancy-regex",
  "fluent",
  "fontdb",
@@ -3071,28 +3095,17 @@ dependencies = [
  "gtk4",
  "html-escape",
  "indexmap",
- "lexical-sort",
- "lightningcss",
- "markup5ever",
  "open",
- "ouroboros",
  "pangocairo",
- "quick-xml",
  "rand",
  "resvg",
- "rusqlite",
  "rust-embed",
- "scraper",
- "serde",
- "serde_derive",
- "sha2 0.10.9",
  "stardict",
  "sys-locale",
- "toml 0.8.23",
+ "tbr-core",
  "unic-langid",
  "unicode-width 0.1.14",
  "winres",
- "zip",
 ]
 
 [[package]]

@@ -10,7 +10,6 @@ use super::anchor::Anchor;
 pub struct BookId([u8; 32]);
 
 impl BookId {
-    #[cfg(test)]
     pub fn from_content(content: &[u8], title: &str, author: Option<&str>) -> Self {
         let mut hasher = Sha256::new();
         hasher.update(content);

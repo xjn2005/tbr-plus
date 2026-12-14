@@ -24,26 +24,28 @@ use crate::html_parser::{
 
 pub const HAN_CHAR: char = '漢';
 
-impl FontWeight {
-    #[inline]
-    pub fn gtk(&self) -> pango::Weight {
-        match self.value() / 100 {
-            1 => pango::Weight::Thin,
-            2 => pango::Weight::Light,
-            3 => pango::Weight::Book,
-            4 => pango::Weight::Normal,
-            5 => pango::Weight::Medium,
-            6 => pango::Weight::Semibold,
-            7 => pango::Weight::Bold,
-            8 => pango::Weight::Ultrabold,
-            9 => pango::Weight::Heavy,
-            _ => pango::Weight::Normal,
-        }
-    }
+fn apply_color(cairo: &CairoContext, color: &Color32) {
+    cairo.set_source_rgba(
+        color.r() as f64 / 255.,
+        color.g() as f64 / 255.,
+        color.b() as f64 / 255.,
+        color.a() as f64 / 255.,
+    );
+}
 
-    #[inline]
-    pub fn outlined(&self) -> u16 {
-        self.value()
+#[inline]
+fn gtk_weight(weight: &FontWeight) -> pango::Weight {
+    match weight.value() / 100 {
+        1 => pango::Weight::Thin,
+        2 => pango::Weight::Light,
+        3 => pango::Weight::Book,
+        4 => pango::Weight::Normal,
+        5 => pango::Weight::Medium,
+        6 => pango::Weight::Semibold,
+        7 => pango::Weight::Bold,
+        8 => pango::Weight::Ultrabold,
+        9 => pango::Weight::Heavy,
+        _ => pango::Weight::Normal,
     }
 }
 
@@ -301,7 +303,7 @@ impl PangoDrawData {
 
         let x_offset = offset_x as f64;
         let y_offset = offset_y as f64;
-        color.apply(cairo);
+        apply_color(cairo, color);
         cairo.move_to(x_offset, y_offset);
         pangocairo::functions::show_layout(cairo, layout);
     }
@@ -1796,7 +1798,7 @@ pub fn vline(
     let x = x as f64;
     let top = top as f64;
     let bottom = bottom as f64;
-    color.apply(cairo);
+    apply_color(cairo, color);
     match style {
         TextDecorationStyle::Solid => {
             cairo.move_to(x, top);
@@ -1846,7 +1848,7 @@ pub fn hline(
     let y = y as f64;
     let left = left as f64;
     let right = right as f64;
-    color.apply(cairo);
+    apply_color(cairo, color);
     match style {
         TextDecorationStyle::Solid => {
             cairo.set_line_width(stroke_width as f64);
@@ -1945,7 +1947,7 @@ pub fn draw_border(
 
 #[inline]
 pub fn draw_rect(cairo: &CairoContext, rect: &Rect, stroke_width: f32, color: &Color32) {
-    color.apply(cairo);
+    apply_color(cairo, color);
     cairo.set_line_width(stroke_width as f64);
     let size = rect.size();
     cairo.rectangle(
@@ -1973,7 +1975,7 @@ fn set_pango_font_size(
 ) {
     let mut description = FontDescription::new();
     description.set_size(font_size as i32 * PANGO_SCALE);
-    description.set_weight(font_weight.gtk());
+    description.set_weight(gtk_weight(font_weight));
     if let Some(font_families) = font_families {
         description.set_family(font_families);
     }

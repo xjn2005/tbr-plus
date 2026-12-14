@@ -8,7 +8,7 @@ use crate::container::{ContainerManager, load_book, load_container};
 
 use super::LibraryDocument;
 
-pub(crate) fn collect_file_documents(
+pub fn collect_file_documents(
     path: &Path,
     book_id: &BookId,
     book_title: &str,

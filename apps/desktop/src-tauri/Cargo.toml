@@ -1,0 +1,22 @@
+[package]
+name = "tbr-desktop"
+version = "3.0.0-alpha.1"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+
+[workspace]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+dirs = "5"
+anyhow = "1"
+tbr-core = { path = "../../../crates/tbr-core" }

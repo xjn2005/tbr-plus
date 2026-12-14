@@ -9,7 +9,7 @@ use unic_langid::LanguageIdentifier;
 ///
 /// Keeping the locale fixed avoids an English interface caused by a system
 /// locale or a configuration file created by an earlier build.
-pub const DEFAULT_LOCALE: &str = "zh_CN";
+pub use crate::config::DEFAULT_LOCALE;
 
 pub struct LocaleEntry {
     pub locale: String,

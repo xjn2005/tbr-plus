@@ -4,16 +4,13 @@ use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-#[cfg(feature = "gui")]
-use gtk4::Orientation;
 use rusqlite::{Connection, Row};
 use serde_derive::{Deserialize, Serialize};
 
 #[cfg(feature = "gui")]
 use crate::color::Colors;
-#[cfg(feature = "i18n")]
-use crate::i18n;
-use crate::terminal::Listable;
+pub const DEFAULT_LOCALE: &str = "zh_CN";
+use crate::list::Listable;
 
 #[derive(Clone)]
 pub struct ReadingInfo {
@@ -215,13 +212,6 @@ impl Default for SidebarPosition {
 
 #[cfg(feature = "gui")]
 impl SidebarPosition {
-    #[inline]
-    pub fn paned_orientation(&self) -> Orientation {
-        match self {
-            SidebarPosition::Left => Orientation::Horizontal,
-            SidebarPosition::Top => Orientation::Vertical,
-        }
-    }
     #[inline]
     pub fn i18n_key(&self) -> &'static str {
         match self {
@@ -545,7 +535,7 @@ impl Themes {
     }
 }
 
-pub(super) fn load_config(
+pub fn load_config(
     filename: Option<String>,
     config_file: PathBuf,
     config_dir: &PathBuf,
@@ -570,7 +560,7 @@ pub(super) fn load_config(
         let mut gui = raw_config.gui;
         #[cfg(feature = "gui")]
         {
-            gui.lang = i18n::DEFAULT_LOCALE.to_string();
+            gui.lang = DEFAULT_LOCALE.to_string();
             gui.themes.migrate_legacy_defaults();
         }
         let configuration = Configuration {
@@ -631,9 +621,9 @@ fn file_path(filename: &str) -> Option<String> {
 }
 
 #[inline]
-#[cfg(feature = "i18n")]
+#[cfg(feature = "gui")]
 fn default_locale() -> String {
-    String::from(i18n::DEFAULT_LOCALE)
+    String::from(DEFAULT_LOCALE)
 }
 
 #[inline]

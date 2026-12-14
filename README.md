@@ -14,7 +14,7 @@
 
 ## 当前支持
 
-- GTK 桌面阅读器与轻量终端阅读器。
+- GTK 桌面阅读器、轻量终端阅读器和正在迁移中的 Tauri 桌面预览版。
 - EPUB、TXT、HTML、Haodoo、Markdown。
 - 高亮、批注、标签、收藏、待整理、Markdown 摘录导出与书库检索。
 
@@ -32,7 +32,37 @@ cargo run --locked --no-default-features -- .\tests\fixtures\annotations.txt
 
 按空格翻页，按 `/` 搜索，按 `Ctrl+X` 切换横排和竖排，按 `q` 退出。
 
-### 桌面预览
+### tbr++ 3.0 桌面预览版
+
+新版位于 [apps/desktop](apps/desktop)，使用 Tauri 2、Vue 3、TypeScript、Pinia、Reka UI 与 Tailwind CSS。三个入口都使用 [tbr-core](crates/tbr-core) 解析书籍。GTK 仍是默认桌面入口。
+
+在 Windows 上准备 Rust stable、MSVC C++ 构建工具、WebView2、Node.js 24 和 pnpm 11。在仓库根目录运行以下命令。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm desktop
+```
+
+按 `Ctrl+O` 打开本地文件。用空格、方向键或 `PageUp` / `PageDown` 翻动正文，在右上角调整字号和横竖排。选中文字可添加高亮、笔记和标签。在「批注」中点击摘录可回到正文，也可编辑、收藏和导出 Markdown。打开「搜索」后点击「更新本书索引」，然后输入关键词并回车。修改批注后需要再次更新索引。
+
+预览版默认共用原有的 `tbr.toml`、`history.sqlite` 和 `tbr-plus.sqlite`。如需独立试读，可在启动前设置以下环境变量，关闭该 PowerShell 窗口后设置即失效。
+
+```powershell
+$env:TBR_DATA_DIR = "$PWD\target\preview-profile"
+$env:TBR_BOOK = "$PWD\tests\fixtures\annotations.txt"
+pnpm desktop
+```
+
+生成嵌入前端资源的 Windows 调试程序后，可以直接传入文件路径。
+
+```powershell
+pnpm desktop:build --debug
+.\apps\desktop\src-tauri\target\debug\tbr-desktop.exe .\tests\fixtures\annotations.txt
+```
+
+当前按章节显示纯文本，使用连续滚动和按屏翻动。EPUB 图片、内嵌字体、原始样式、合订本切换、词典和自动索引仍请使用 GTK 版。长篇单章文本会一次加载，尚未完成大书性能验证。
+
+### GTK 桌面版
 
 桌面版需要 GTK 4.12 或更新版本的开发文件、`pkg-config` 和对应运行库。在已配置好 GTK 的终端中运行以下命令。
 
@@ -99,7 +129,16 @@ cargo audit --deny yanked
 
 GUI 布局测试还需要显示环境。Linux 无桌面环境下可安装 Xvfb，并运行 `xvfb-run -a cargo test --locked --all-features`。测试覆盖窄侧栏、浅深色主题和控件边界，预览截图输出到 `target/gui-preview/`。
 
-CI 将格式、Clippy、两种功能组合测试、Linux / Windows 终端构建和依赖审计拆为 7 个独立任务。依赖修复和剩余维护警告见 [依赖审计报告](docs/research/2026-12-09-dependency-audit.md)。
+根 Cargo 工作区包含旧版入口和共享核心。Tauri 的 Cargo 工作区和锁文件独立，终端构建无需安装 Node.js 或 WebView。两份锁文件都将 `parcel_selectors` 保持在与 `lightningcss 1.0.0-alpha.55` 兼容的 0.26.4。升级时需要一起验证。
+
+```powershell
+cargo test --locked -p tbr-core
+pnpm test
+pnpm build
+cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+CI 还在 Windows 上单独检查预览版。旧版依赖修复记录见 [依赖审计报告](docs/research/2026-12-09-dependency-audit.md)。
 
 ## 本地优先
 

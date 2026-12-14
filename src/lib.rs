@@ -1,36 +1,20 @@
-#[macro_use]
-extern crate markup5ever;
-
 use anyhow::{Result, anyhow};
 use rust_embed::RustEmbed;
 
-use crate::book::BookLoader;
-use crate::common::Position;
-use crate::config::load_config;
-use crate::container::ContainerManager;
-#[cfg(feature = "i18n")]
-use crate::i18n::I18n;
-
-#[cfg(any(feature = "gui", test))]
-mod annotations;
-mod book;
-mod color;
-mod common;
-mod config;
-mod container;
-mod controller;
+use config::load_config;
+#[cfg(feature = "gui")]
+use tbr_core::{annotations, color, html_parser, library};
+use tbr_core::{book, common, config, container, controller};
 #[cfg(feature = "gui")]
 mod gui;
-mod html_parser;
 #[cfg(feature = "i18n")]
 mod i18n;
-#[cfg(any(feature = "gui", test))]
-mod library;
+#[cfg(feature = "i18n")]
+use i18n::I18n;
 mod list;
 #[cfg(feature = "open")]
 mod open;
 mod terminal;
-mod xhtml;
 
 const TBR_BOOK_ENV_KEY: &str = "TBR_BOOK";
 

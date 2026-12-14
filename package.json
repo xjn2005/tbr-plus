@@ -1,0 +1,11 @@
+{
+  "name": "tbr-plus-workspace",
+  "private": true,
+  "packageManager": "pnpm@11.15.1",
+  "scripts": {
+    "desktop:build": "pnpm --filter @tbr/desktop tauri build --no-bundle",
+    "desktop": "pnpm --filter @tbr/desktop tauri dev",
+    "build": "pnpm --filter @tbr/desktop build",
+    "test": "pnpm --filter @tbr/desktop test"
+  }
+}

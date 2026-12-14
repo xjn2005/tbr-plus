@@ -57,7 +57,7 @@ impl Fonts for UserFonts {
             }
             let query = Query {
                 families: &families,
-                weight: fontdb::Weight(font_weight.outlined()),
+                weight: fontdb::Weight(font_weight.value()),
                 stretch: Default::default(),
                 style: Default::default(),
             };
@@ -126,6 +126,7 @@ struct HtmlFontFace {
     refs: Vec<usize>,
 }
 
+#[derive(Default)]
 pub struct HtmlFonts {
     fonts: Vec<(PathBuf, FontVec)>,
     faces: Vec<HtmlFontFace>,

@@ -20,7 +20,7 @@ use crate::book::{Book, ChapterError, Line, Loader, LoadingChapter, TocInfo};
 use crate::common::TraceInfo;
 use crate::config::{BookLoadingInfo, ReadingInfo};
 #[cfg(feature = "gui")]
-use crate::gui::HtmlFonts;
+use crate::font::HtmlFonts;
 #[cfg(feature = "gui")]
 use crate::html_parser::BlockStyle;
 use crate::html_parser::{HtmlContent, HtmlParseOptions, HtmlResolver};
@@ -1087,15 +1087,15 @@ mod tests {
         for (path, content) in [
             (
                 "META-INF/container.xml",
-                include_str!("../../tests/fixtures/minimal_epub/META-INF/container.xml"),
+                include_str!("../../../../tests/fixtures/minimal_epub/META-INF/container.xml"),
             ),
             (
                 "OEBPS/content.opf",
-                include_str!("../../tests/fixtures/minimal_epub/OEBPS/content.opf"),
+                include_str!("../../../../tests/fixtures/minimal_epub/OEBPS/content.opf"),
             ),
             (
                 "OEBPS/toc.ncx",
-                include_str!("../../tests/fixtures/minimal_epub/OEBPS/toc.ncx"),
+                include_str!("../../../../tests/fixtures/minimal_epub/OEBPS/toc.ncx"),
             ),
         ] {
             archive.start_file(path, SimpleFileOptions::default())?;
@@ -1118,7 +1118,7 @@ mod tests {
     #[test]
     fn minimal_extracted_epub_loads_through_book_loader() -> Result<()> {
         let filename = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/minimal_epub/META-INF/container.xml")
+            .join("../../tests/fixtures/minimal_epub/META-INF/container.xml")
             .to_string_lossy()
             .replace('\\', "/");
         let (book, _) = BookLoader::default().load(

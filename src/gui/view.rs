@@ -16,7 +16,7 @@ use crate::color::Colors;
 use crate::common::Position;
 use crate::config::ReadingInfo;
 use crate::controller::{HighlightInfo, Render};
-use crate::gui::HtmlFonts;
+use crate::gui::font::HtmlFonts;
 use crate::gui::font::UserFonts;
 use crate::gui::math::{Pos2, pos2};
 use crate::gui::render::RenderContext;

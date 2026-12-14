@@ -119,7 +119,7 @@ pub(crate) fn plain_text_lines(content: Vec<u8>) -> Result<Vec<Line>> {
     Ok(txt_lines(&text))
 }
 
-pub(crate) fn txt_lines(txt: &str) -> Vec<Line> {
+pub fn txt_lines(txt: &str) -> Vec<Line> {
     let mut lines: Vec<Line> = vec![];
     let mut line = Line::default();
     for c in txt.chars() {
@@ -138,7 +138,7 @@ pub(crate) fn txt_lines(txt: &str) -> Vec<Line> {
 }
 
 #[cfg(feature = "gui")]
-pub(crate) fn byte_index_for_char(text: &str, chars: usize, char_index: usize) -> Option<usize> {
+pub fn byte_index_for_char(text: &str, chars: usize, char_index: usize) -> Option<usize> {
     if char_index == 0 {
         return Some(0);
     }

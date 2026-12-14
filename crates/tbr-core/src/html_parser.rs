@@ -1469,7 +1469,7 @@ mod tests {
 
     #[test]
     fn fixture_preserves_title_text_and_link() {
-        let html = include_str!("../tests/fixtures/reader_sample.html");
+        let html = include_str!("../../../tests/fixtures/reader_sample.html");
         let (content, font_faces) = parse(HtmlParseOptions::new(html)).unwrap();
         let lines = content
             .lines()

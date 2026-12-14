@@ -47,22 +47,7 @@ struct TerminalContext {
     im: Option<Box<dyn InputMethod>>,
 }
 
-pub trait Listable {
-    fn title(&self) -> &str;
-    fn id(&self) -> usize;
-}
-
-impl Listable for (&str, usize) {
-    #[inline]
-    fn title(&self) -> &str {
-        self.0
-    }
-
-    #[inline]
-    fn id(&self) -> usize {
-        self.1
-    }
-}
+pub use tbr_core::list::Listable;
 
 pub fn start(
     current: Option<String>,

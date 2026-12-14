@@ -12,7 +12,7 @@ use crate::book::{Book, Line, Loader, LoadingChapter};
 use crate::common::{TraceInfo, plain_text};
 use crate::config::{BookLoadingInfo, ReadingInfo};
 #[cfg(feature = "gui")]
-use crate::gui::HtmlFonts;
+use crate::font::HtmlFonts;
 #[cfg(feature = "gui")]
 use crate::html_parser::BlockStyle;
 use crate::html_parser::{HtmlContent, HtmlParseOptions, HtmlResolver};

@@ -49,7 +49,6 @@ use crate::controller::Controller;
 use crate::gui::chapter_list::ChapterList;
 use crate::gui::dict::{DictionaryBook, DictionaryManager};
 use crate::gui::find_list::FindList;
-pub use crate::gui::font::HtmlFonts;
 use crate::gui::font::UserFonts;
 use crate::gui::history::HistoryList;
 use crate::gui::render::{PersistentHighlight, RenderContext};
@@ -64,7 +63,7 @@ mod chapter_list;
 mod dialogs;
 mod dict;
 mod find_list;
-mod font;
+use tbr_core::font;
 mod history;
 #[cfg(test)]
 mod layout_tests;
@@ -1058,7 +1057,10 @@ fn create_sidebar(stack: &Stack, tooltip: &str) -> gtk4::Box {
 
 #[inline]
 fn set_sidebar_position(gc: &GuiContext, position: &SidebarPosition) {
-    gc.paned.set_orientation(position.paned_orientation());
+    gc.paned.set_orientation(match position {
+        SidebarPosition::Left => Orientation::Horizontal,
+        SidebarPosition::Top => Orientation::Vertical,
+    });
 }
 
 fn setup_chapter_list(gc1: &GuiContext) {
