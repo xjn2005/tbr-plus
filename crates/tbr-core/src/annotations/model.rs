@@ -40,7 +40,7 @@ impl BookId {
         Some(Self(bytes))
     }
 
-    fn finish_hash(mut hasher: Sha256, title: &str, author: Option<&str>) -> Self {
+    pub(crate) fn finish_hash(mut hasher: Sha256, title: &str, author: Option<&str>) -> Self {
         hasher.update([0]);
         hasher.update(normalize_metadata(title));
         hasher.update([0]);

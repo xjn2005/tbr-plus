@@ -99,7 +99,7 @@ pub struct CharStyle<'a> {
 
 pub struct Line {
     chars: Vec<char>,
-    styles: Vec<(TextStyle, Range<usize>)>,
+    pub(crate) styles: Vec<(TextStyle, Range<usize>)>,
 }
 
 #[cfg(feature = "gui")]
@@ -325,6 +325,7 @@ impl Line {
                 | TextStyle::Image { .. }
                 | TextStyle::Color(..)
                 | TextStyle::BackgroundColor(..)
+                | TextStyle::Semantic(_)
                 | TextStyle::Title(..) => {}
             }
         }
@@ -376,7 +377,7 @@ impl Line {
                         }
                     }
                     TextStyle::Title(title) => char_style.title = Some(title),
-                    TextStyle::Decoration(_) => {}
+                    TextStyle::Semantic(_) | TextStyle::Decoration(_) => {}
                 }
             }
         }
@@ -525,6 +526,15 @@ pub trait Book: Send + Sync {
         None
     }
     fn lines(&self) -> &Vec<Line>;
+
+    fn embedded_image(&self, _href: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn embedded_font(&self, _family: u16) -> Option<Vec<u8>> {
+        None
+    }
+    fn trim_chapters(&mut self) {}
+
     #[inline]
     fn leading_space(&self) -> usize {
         2

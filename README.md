@@ -43,7 +43,9 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ```
 
-按 `Ctrl+O` 打开本地文件。用空格、方向键或 `PageUp` / `PageDown` 翻动正文，在右上角调整字号和横竖排。选中文字可添加高亮、笔记和标签。在「批注」中点击摘录可回到正文，也可编辑、收藏和导出 Markdown。打开「搜索」后点击「更新本书索引」，然后输入关键词并回车。修改批注后需要再次更新索引。
+按 `Ctrl+O` 打开本地文件。在右上角「阅读排版」中切换连续滚动或分页，调整字号和横竖排。用空格、左右方向键或 `PageUp` / `PageDown` 翻动正文。分页模式按窗口尺寸重新排版，底部显示当前分段页码和本章进度。切换书籍和关闭窗口时会保存阅读位置，写入失败会保留窗口并提示重试。
+
+选中文字可添加高亮、笔记和标签。在「批注」中点击摘录可回到正文，也可编辑、收藏和导出 Markdown。打开书籍后会自动在后台建立索引，修改批注后只更新受影响的内容。可在「搜索」中查看进度并输入关键词检索，必要时点击「重建本书索引」。
 
 预览版默认共用原有的 `tbr.toml`、`history.sqlite` 和 `tbr-plus.sqlite`。如需独立试读，可在启动前设置以下环境变量，关闭该 PowerShell 窗口后设置即失效。
 
@@ -60,7 +62,9 @@ pnpm desktop:build --debug
 .\apps\desktop\src-tauri\target\debug\tbr-desktop.exe .\tests\fixtures\annotations.txt
 ```
 
-当前按章节显示纯文本，使用连续滚动和按屏翻动。EPUB 图片、内嵌字体、原始样式、合订本切换、词典和自动索引仍请使用 GTK 版。长篇单章文本会一次加载，尚未完成大书性能验证。
+正文按段加载，每段最多 64 行或 12,288 个字符。滚动模式最多保留三段，分页模式只显示当前段。UTF-8 TXT 打开时会扫描一次文件以计算书籍标识和分段位置，之后按需读取。其他编码会先转码到临时文件。
+
+EPUB 支持书内图片、嵌入字体、标题、引用和强调等排版。阅读器按支持的语义和样式重排正文，不执行书内脚本或加载远程资源。合订本切换和词典仍请使用 GTK 版。
 
 ### GTK 桌面版
 
@@ -136,6 +140,14 @@ cargo test --locked -p tbr-core
 pnpm test
 pnpm build
 cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+若已安装 Playwright CLI，可用 `pnpm --filter @tbr/desktop dev` 启动本地页面，再在另一个终端运行以下命令。浏览器测试模拟 Tauri 通信，验证分段滚动、横竖排分页、关闭保存和出错重试。
+
+```powershell
+playwright-cli -s=reader open http://localhost:1420
+playwright-cli -s=reader run-code --filename=apps/desktop/tests/reading.browser.js
+playwright-cli -s=reader close
 ```
 
 CI 还在 Windows 上单独检查预览版。旧版依赖修复记录见 [依赖审计报告](docs/research/2026-12-09-dependency-audit.md)。

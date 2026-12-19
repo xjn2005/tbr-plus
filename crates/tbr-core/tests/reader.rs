@@ -87,9 +87,10 @@ fn reader_shares_legacy_history_anchors_and_index() -> Result<()> {
         )?)?;
     }
     zip.finish()?;
-    let chapter = Reader::open(&epub, &config, &mut store)?.chapter();
+    let epub_reader = Reader::open(&epub, &config, &mut store)?;
+    let chapter = epub_reader.chapter();
     assert_eq!(chapter.title, "Fixture EPUB");
     assert_eq!(chapter.count, 1);
-    assert!(!chapter.lines.is_empty());
+    assert!(!epub_reader.window(0)?.is_empty());
     Ok(())
 }

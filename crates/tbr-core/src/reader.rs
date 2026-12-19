@@ -1,5 +1,5 @@
 //! UI-independent reading session. Positions always count Rust chars in source lines.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -8,13 +8,19 @@ use crate::annotations::{
     Anchor, Annotation, AnnotationColor, AnnotationStore, BookId, BookMetadata, NewAnnotation,
     export_book,
 };
-use crate::book::Book;
+mod indexing;
+mod text;
+mod window;
 use crate::config::{Configuration, ReadingInfo};
 use crate::container::{ContainerManager, load_book, load_container};
-use crate::library::{LibraryIndex, collect_file_documents};
+use crate::library::LibraryIndex;
+pub use indexing::IndexJob;
+use text::Text;
+pub use window::Block;
+use window::{MAX_CHARS, MAX_LINES, Position, Source, locate};
 
 pub struct Reader {
-    book: Box<dyn Book>,
+    source: Source,
     reading: ReadingInfo,
     id: BookId,
     title: String,
@@ -33,7 +39,8 @@ pub struct Chapter {
     pub heading: Option<String>,
     pub count: usize,
     pub location: Location,
-    pub lines: Vec<String>,
+    pub window: usize,
+    pub windows: usize,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -56,27 +63,67 @@ pub struct Note {
     pub starred: bool,
 }
 
-impl Reader {
-    pub fn open(path: &Path, config: &Configuration, store: &mut AnnotationStore) -> Result<Self> {
+/// Prepare large TXT files before acquiring the desktop's session lock.
+pub struct PreparedBook {
+    path: PathBuf,
+    text: Option<(Text, BookId)>,
+}
+
+impl PreparedBook {
+    pub fn new(path: &Path) -> Result<Self> {
         let path = path.canonicalize()?;
         ensure!(path.is_file(), "请选择书籍文件");
         let filename = path.to_str().context("文件名编码不受支持")?;
-        let manager = ContainerManager::default();
-        let mut container = load_container(&manager, filename)?;
-        let (book, mut reading) = load_book(&manager, &mut container, config.reading(filename)?)?;
-        let title = book
-            .name()
-            .unwrap_or_else(|| container.book_name(reading.inner_book))
-            .to_owned();
-        let id = BookId::from_file(&path, &title, None)?;
+        let text = if filename.to_ascii_lowercase().ends_with(".txt") {
+            Some(Text::open(
+                &path,
+                crate::container::title_for_filename(filename),
+            )?)
+        } else {
+            None
+        };
+        Ok(Self { path, text })
+    }
+
+    pub fn open(self, config: &Configuration, store: &mut AnnotationStore) -> Result<Reader> {
+        let filename = self.path.to_str().context("文件名编码不受支持")?;
+        let (source, mut reading, title, id) = if let Some((text, id)) = self.text {
+            let title = crate::container::title_for_filename(filename).to_owned();
+            let mut reading = config.reading(filename)?.get();
+            reading.chapter = 0;
+            reading.inner_book = 0;
+            (Source::Text(text), reading, title, id)
+        } else {
+            let manager = ContainerManager::default();
+            let mut container = load_container(&manager, filename)?;
+            let (book, reading) = load_book(&manager, &mut container, config.reading(filename)?)?;
+            let title = book
+                .name()
+                .unwrap_or_else(|| container.book_name(reading.inner_book))
+                .to_owned();
+            let id = BookId::from_file(&self.path, &title, None)?;
+            (Source::book(book), reading, title, id)
+        };
+        let at = source.clamp(Position {
+            line: reading.line,
+            offset: reading.position,
+        })?;
+        reading.line = at.line;
+        reading.position = at.offset;
         store.upsert_book(&id, &title, None, filename)?;
         config.save_reading(&mut reading)?;
-        Ok(Self {
-            book,
+        Ok(Reader {
+            source,
             reading,
             id,
             title,
         })
+    }
+}
+
+impl Reader {
+    pub fn open(path: &Path, config: &Configuration, store: &mut AnnotationStore) -> Result<Self> {
+        PreparedBook::new(path)?.open(config, store)
     }
 
     pub fn current_chapter(&self) -> usize {
@@ -86,15 +133,44 @@ impl Reader {
     pub fn chapter(&self) -> Chapter {
         Chapter {
             title: self.title.clone(),
-            heading: self.book.title(0, 0).map(str::to_owned),
-            count: self.book.chapter_count(),
+            heading: match &self.source {
+                Source::Book { book, .. } => book.title(0, 0).map(str::to_owned),
+                Source::Text(_) => None,
+            },
+            count: self.source.count(),
             location: Location {
                 chapter: self.reading.chapter,
                 line: self.reading.line,
                 offset: self.reading.position,
             },
-            lines: self.book.lines().iter().map(ToString::to_string).collect(),
+            window: locate(
+                self.source.starts(),
+                Position {
+                    line: self.reading.line,
+                    offset: self.reading.position,
+                },
+            ),
+            windows: self.source.starts().len(),
         }
+    }
+
+    pub fn window(&self, index: usize) -> Result<Vec<Block>> {
+        self.source.window(index)
+    }
+
+    pub fn image(&self, line: usize, offset: usize) -> Option<Vec<u8>> {
+        let Source::Book { book, .. } = &self.source else {
+            return None;
+        };
+        let image = book.lines().get(line)?.image_at(offset)?;
+        book.embedded_image(&image.href)
+    }
+
+    pub fn font(&self, id: u16) -> Option<Vec<u8>> {
+        let Source::Book { book, .. } = &self.source else {
+            return None;
+        };
+        book.embedded_font(id)
     }
 
     pub fn navigate(&mut self, config: &Configuration, location: Location) -> Result<()> {
@@ -103,27 +179,22 @@ impl Reader {
             line,
             offset,
         } = location;
-        ensure!(chapter < self.book.chapter_count(), "章节不存在");
+        ensure!(chapter < self.source.count(), "章节不存在");
         let previous = self.reading.chapter;
-        if chapter != previous {
-            self.book.goto_chapter(chapter)?.context("章节为空")?;
-        }
         let mut next = self.reading.clone();
-        next.chapter = self.book.current_chapter();
-        next.line = line.min(self.book.lines().len().saturating_sub(1));
-        next.position = offset.min(
-            self.book
-                .lines()
-                .get(next.line)
-                .context("章节为空")?
-                .len()
-                .saturating_sub(1),
-        );
-        if let Err(error) = config.save_reading(&mut next) {
+        if chapter != previous {
+            next.chapter = self.source.goto(chapter)?;
+        }
+        let saved = self.source.clamp(Position { line, offset }).and_then(|at| {
+            next.line = at.line;
+            next.position = at.offset;
+            config.save_reading(&mut next)
+        });
+        if let Err(e) = saved {
             if chapter != previous {
-                self.book.goto_chapter(previous)?;
+                self.source.goto(previous)?;
             }
-            return Err(error);
+            return Err(e);
         }
         self.reading = next;
         Ok(())
@@ -161,23 +232,28 @@ impl Reader {
         tags: Vec<String>,
     ) -> Result<i64> {
         let color = AnnotationColor::from_db_value(color).context("高亮颜色无效")?;
-        let lines = self.book.lines();
-        ensure!(
-            lines
-                .get(selection.end_line)
-                .is_some_and(|l| selection.end <= l.len()),
-            "选区超出正文"
-        );
-        let anchor = Anchor::new(
-            self.reading.inner_book,
-            self.reading.chapter,
-            selection.line,
-            selection.start,
-            selection.end_line,
-            selection.end,
-            lines,
-        )
-        .context("请选择正文")?;
+        let anchor = match &self.source {
+            Source::Text(text) => text.anchor(&selection)?,
+            Source::Book { book, .. } => {
+                let lines = book.lines();
+                ensure!(
+                    lines
+                        .get(selection.end_line)
+                        .is_some_and(|l| selection.end <= l.len()),
+                    "选区超出正文"
+                );
+                Anchor::new(
+                    self.reading.inner_book,
+                    self.reading.chapter,
+                    selection.line,
+                    selection.start,
+                    selection.end_line,
+                    selection.end,
+                    lines,
+                )
+                .context("请选择正文")?
+            }
+        };
         ensure!(!anchor.quote().trim().is_empty(), "选区没有文字");
         store.create(&self.id, NewAnnotation::new(anchor, color, note, tags))
     }
@@ -199,13 +275,6 @@ impl Reader {
     }
 
     pub fn index(&self, store: &AnnotationStore, library: &mut LibraryIndex) -> Result<usize> {
-        let docs = collect_file_documents(
-            Path::new(&self.reading.filename),
-            &self.id,
-            &self.title,
-            &store.list_for_book(&self.id)?,
-        )?;
-        library.replace_book(&self.id, &docs)?;
-        Ok(docs.len())
+        self.background_index()?.run(store, library, true, |_| {})
     }
 }

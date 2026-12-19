@@ -13,7 +13,12 @@
       { "title": "tbr++", "width": 1120, "height": 780, "minWidth": 640, "minHeight": 480 }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+      "capabilities": [{
+        "identifier": "reader",
+        "windows": ["main"],
+        "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-destroy"]
+      }],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' blob:; object-src 'none'; base-uri 'none'"
     }
   },
   "bundle": { "active": true, "icon": ["../../../assets/tbr.ico", "../../../assets/gui/tbr-icon.png"] }

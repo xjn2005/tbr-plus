@@ -57,7 +57,7 @@ watch(() => reader.chapter, () => {
   begin()
   if (window.innerWidth < 850) sidebar.value = false
 })
-onMounted(() => { void reader.init(); window.addEventListener('keydown', keys) })
+onMounted(() => { void reader.init().catch(e => { reader.message = String(e) }); window.addEventListener('keydown', keys) })
 onUnmounted(() => window.removeEventListener('keydown', keys))
 </script>
 
@@ -83,8 +83,9 @@ onUnmounted(() => window.removeEventListener('keydown', keys))
           <form @submit.prevent="reader.search(query); searched = true">
             <label class="search"><Search /><input v-model.trim="query" placeholder="正文、批注或标签" required></label>
           </form>
-          <button v-if="reader.chapter" class="action" @click="reader.indexBook"><Database />更新本书索引</button>
-          <p v-if="!searched" class="hint">按回车搜索已索引的书籍。新增批注后，可手动更新索引。</p>
+          <button v-if="reader.chapter" class="action" @click="reader.indexBook"><Database />重建本书索引</button>
+          <p class="hint" role="status">{{ reader.indexStatus }}</p>
+          <p v-if="!searched" class="hint">按回车搜索书库。打开书籍和修改批注时会自动更新索引。</p>
           <p v-else-if="!reader.results.length && !reader.busy" class="hint">没有匹配的内容。</p>
           <button v-for="hit in reader.results" :key="hit.key" class="hit" @click="reader.open('search', hit.key)">
             <b>{{ hit.title }}</b><span>第 {{ hit.chapter + 1 }} 章</span><p>{{ hit.text }}</p>
@@ -140,8 +141,13 @@ onUnmounted(() => window.removeEventListener('keydown', keys))
               <button :class="{ active: !reader.vertical }" @click="reader.vertical = false">横排</button>
               <button :class="{ active: reader.vertical }" @click="reader.vertical = true">竖排</button>
             </div>
+            <div class="flex gap-2">
+              <button :class="{ active: !reader.paged }" @click="reader.paged = false">滚动</button>
+              <button :class="{ active: reader.paged }" @click="reader.paged = true">分页</button>
+            </div>
           </PopoverContent>
         </PopoverRoot>
+        <small v-if="reader.indexStatus && reader.indexStatus !== '书库已索引'" class="truncate">{{ reader.indexStatus }}</small>
         <button title="切换主题" @click="reader.theme = reader.theme === 'dark' ? 'paper' : 'dark'">
           <Sun v-if="reader.theme === 'dark'" /><Moon v-else />
         </button>

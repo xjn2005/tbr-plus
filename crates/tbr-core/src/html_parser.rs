@@ -75,6 +75,7 @@ impl<'a> HtmlParseOptions<'a> {
 }
 
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[derive(Clone)]
 pub struct HtmlFontFaceDesc {
     pub sources: Vec<PathBuf>,
     pub family: String,
@@ -191,6 +192,9 @@ pub struct ElementSize {
 }
 
 impl ElementSize {
+    pub(crate) fn factor(&self) -> f32 {
+        self.scale.0
+    }
     #[inline]
     fn new(scale: FontScale, relative: bool) -> Self {
         Self { scale, relative }
@@ -260,6 +264,7 @@ pub enum TextStyle {
     Color(Color32),
     BackgroundColor(Color32),
     Title(String),
+    Semantic(&'static str),
 }
 
 impl TextStyle {
@@ -276,6 +281,8 @@ impl TextStyle {
             TextStyle::Color(_) => 8,
             TextStyle::BackgroundColor(_) => 9,
             TextStyle::Title(_) => 10,
+            TextStyle::Semantic("em") => 12,
+            TextStyle::Semantic(_) => 11,
         }
     }
 }
@@ -364,6 +371,9 @@ impl Default for FontWeight {
 }
 
 impl FontWeight {
+    pub(crate) fn numeric(&self) -> u16 {
+        self.0
+    }
     pub const NORMAL: FontWeight = FontWeight(DEFAULT_FONT_WEIGHT);
     pub const BOLD: FontWeight = FontWeight(700);
 }
@@ -457,7 +467,7 @@ struct StyleDescription {
 
 pub trait HtmlResolver {
     fn cwd(&self) -> PathBuf;
-    fn resolve(&self, path: &PathBuf, sub: &str) -> PathBuf;
+    fn resolve(&self, path: &PathBuf, sub: &str) -> Option<PathBuf>;
     fn css(&self, sub: &str) -> Option<(PathBuf, &str)>;
     fn custom_style(&self) -> Option<&str>;
 }
@@ -524,7 +534,7 @@ impl<'a> HtmlParser<'a> {
                                 font_face::Source::Url(font_face::UrlSource {
                                     url: values::url::Url { url, .. },
                                     ..
-                                }) => sources.push(resolver.resolve(path, url)),
+                                }) => sources.extend(resolver.resolve(path, url)),
                                 font_face::Source::Local(FontFamily::FamilyName(name)) => {
                                     append_local(&mut locals, name)
                                 }
@@ -547,16 +557,7 @@ impl<'a> HtmlParser<'a> {
             for rule in &style_sheet.rules.0 {
                 if let CssRule::Style(style_rule) = rule {
                     let mut styles = vec![];
-                    for property in &style_rule.declarations.important_declarations {
-                        if let Some(style) = self.convert_style(property) {
-                            insert_or_replace_tag(&mut styles, style, true)
-                        }
-                    }
-                    for property in &style_rule.declarations.declarations {
-                        if let Some(style) = self.convert_style(property) {
-                            insert_or_replace_tag(&mut styles, style, false)
-                        }
-                    }
+                    self.apply_declarations(&mut styles, &style_rule.declarations);
                     if styles.is_empty() {
                         continue;
                     }
@@ -691,9 +692,31 @@ impl<'a> HtmlParser<'a> {
                 if force_paragraph {
                     self.new_line();
                 }
+                let semantic = match element.name() {
+                    "h1" => Some("h1"),
+                    "h2" => Some("h2"),
+                    "h3" => Some("h3"),
+                    "h4" => Some("h4"),
+                    "h5" => Some("h5"),
+                    "h6" => Some("h6"),
+                    "blockquote" => Some("blockquote"),
+                    "em" | "i" => Some("em"),
+                    "strong" | "b" => Some("strong"),
+                    "code" | "pre" => Some("code"),
+                    "sup" => Some("sup"),
+                    "sub" => Some("sub"),
+                    "s" | "del" => Some("del"),
+                    _ => None,
+                };
+                if let Some(tag) = semantic {
+                    unique_and_insert_tag(
+                        &mut element_tags,
+                        ParseTag::Style(TextStyle::Semantic(tag)),
+                    );
+                }
                 match element.name.local {
                     local_name!("title") => self.load_title(node),
-                    local_name!("script") => {}
+                    local_name!("style") | local_name!("script") | local_name!("noscript") => {}
                     local_name!("b") => {
                         insert_or_replace_tag(
                             &mut element_tags,
@@ -807,12 +830,13 @@ impl<'a> HtmlParser<'a> {
                             Namespace::from("http://www.w3.org/1999/xlink"),
                             LocalName::from("href"),
                         );
-                        let href = element.attrs.get(&name).map(Deref::deref);
+                        let href = element
+                            .attr("href")
+                            .or_else(|| element.attrs.get(&name).map(Deref::deref));
                         if let Some(href) = href {
                             self.add_image(href, &element_tags);
                         }
                     }
-                    local_name!("noscript") | local_name!("script") => {}
                     _ => self.convert_node_children(node.children()),
                 }
                 if force_paragraph {
@@ -848,31 +872,41 @@ impl<'a> HtmlParser<'a> {
 
     #[inline]
     fn load_element_tags(&mut self, element: &Element, node_id: NodeId) -> LeveledParseTagSet {
-        let mut element_tags = vec![];
+        let mut element_tags = self.element_tags.remove(&node_id).unwrap_or_default();
         if let Some(style) = element.attr("style")
             && let Ok(declaration) = DeclarationBlock::parse_string(style, style_parse_options())
         {
-            for property in &declaration.declarations {
-                if let Some(tag) = self.convert_style(property) {
-                    insert_or_replace_tag(&mut element_tags, tag, false);
-                }
-            }
-            for property in &declaration.important_declarations {
-                if let Some(tag) = self.convert_style(property) {
-                    insert_or_replace_tag(&mut element_tags, tag, false);
-                }
-            }
+            self.apply_declarations(&mut element_tags, &declaration);
         }
-        if let Some(tags) = self.element_tags.remove(&node_id) {
-            for tag in tags {
-                insert_or_replace_tag(&mut element_tags, tag.0, tag.1);
-            }
-        };
         if let Some(title) = element.attr("title") {
             let tag = ParseTag::Style(TextStyle::Title(title.to_string()));
             insert_or_replace_tag(&mut element_tags, tag, false);
         }
         element_tags
+    }
+
+    fn apply_declarations(&mut self, tags: &mut LeveledParseTagSet, block: &DeclarationBlock) {
+        for (properties, important) in [
+            (&block.declarations, false),
+            (&block.important_declarations, true),
+        ] {
+            for property in properties {
+                if let Property::Font(font) = property {
+                    for longhand in [
+                        Property::FontFamily(font.family.clone()),
+                        Property::FontSize(font.size.clone()),
+                        Property::FontWeight(font.weight.clone()),
+                        Property::FontStyle(font.style.clone()),
+                    ] {
+                        if let Some(style) = self.convert_style(&longhand) {
+                            insert_or_replace_tag(tags, style, important);
+                        }
+                    }
+                } else if let Some(style) = self.convert_style(property) {
+                    insert_or_replace_tag(tags, style, important);
+                }
+            }
+        }
     }
 
     fn add_image(&mut self, href: &str, element_tags: &LeveledParseTagSet) {
@@ -969,6 +1003,9 @@ impl<'a> HtmlParser<'a> {
                 }
             }
             Property::FontSize(size) => Some(font_size(size)),
+            Property::FontStyle(font::FontStyle::Italic | font::FontStyle::Oblique(_)) => {
+                Some(ParseTag::Style(TextStyle::Semantic("em")))
+            }
             Property::FontWeight(weight) => Some(ParseTag::Style(TextStyle::FontWeight(
                 FontWeightValue::from(weight),
             ))),

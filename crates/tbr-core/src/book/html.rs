@@ -53,8 +53,8 @@ impl HtmlResolver for HtmlContentResolver {
     }
 
     #[inline]
-    fn resolve(&self, path: &PathBuf, sub: &str) -> PathBuf {
-        path.join(sub)
+    fn resolve(&self, path: &PathBuf, sub: &str) -> Option<PathBuf> {
+        Some(path.join(sub))
     }
 
     fn css(&self, sub: &str) -> Option<(PathBuf, &str)> {

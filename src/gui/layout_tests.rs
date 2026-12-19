@@ -65,6 +65,7 @@ fn sidebar_controls_fit_narrow_windows_and_follow_theme() {
     let library = library_search::LibrarySearchPanel::new();
     library.connect_search(move |_| {
         vec![SearchHit {
+            offset: 0,
             book_id: BookId::from_content(b"layout", "示例书籍", None),
             book_title: "很长的书籍标题".repeat(12),
             source_path: None,

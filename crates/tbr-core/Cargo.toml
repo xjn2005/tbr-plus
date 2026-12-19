@@ -20,11 +20,13 @@ unicode-width = "0.1"
 fancy-regex = "0.13"
 chardetng = "0.1"
 encoding_rs = "0.8"
+percent-encoding = "2.3"
 zip = "9.0.5"
 lexical-sort = "0.3"
 elsa = "1.8"
 bitflags = "2.5"
 sha2 = "0.10"
+tempfile = "3.27"
 
 # scraper need v0.11
 markup5ever = "0.11"

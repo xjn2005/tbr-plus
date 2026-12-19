@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow, bail};
 use elsa::sync::FrozenMap;
 use indexmap::IndexSet;
+use percent_encoding::percent_decode_str;
 use serde_derive::Deserialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -23,7 +24,7 @@ use crate::config::{BookLoadingInfo, ReadingInfo};
 use crate::font::HtmlFonts;
 #[cfg(feature = "gui")]
 use crate::html_parser::BlockStyle;
-use crate::html_parser::{HtmlContent, HtmlParseOptions, HtmlResolver};
+use crate::html_parser::{HtmlContent, HtmlFontFaceDesc, HtmlParseOptions, HtmlResolver};
 use crate::list::ListIterator;
 use crate::xhtml::xhtml_to_html;
 use crate::{frozen_map_get, html_parser};
@@ -40,12 +41,54 @@ type ItemId = String;
 type Manifest = HashMap<ItemId, ManifestItem>;
 type Spine = Vec<ItemId>;
 
+#[derive(Clone, Copy, PartialEq)]
+enum AssetKind {
+    Image,
+    Font,
+}
+
+impl AssetKind {
+    fn from_media_type(media_type: &str) -> Option<Self> {
+        match media_type {
+            "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" => {
+                Some(Self::Image)
+            }
+            "application/vnd.ms-opentype"
+            | "application/octet-stream"
+            | "application/x-font-ttf"
+            | "application/x-font-truetype"
+            | "application/x-font-opentype"
+            | "application/font-sfnt"
+            | "application/font-woff"
+            | "application/font-woff2" => Some(Self::Font),
+            mime if mime.starts_with("font/") => Some(Self::Font),
+            _ => None,
+        }
+    }
+
+    fn accepts(self, data: &[u8]) -> bool {
+        match self {
+            Self::Font => matches!(
+                data.get(..4),
+                Some(b"OTTO" | b"wOFF" | b"wOF2" | b"\x00\x01\x00\x00")
+            ),
+            Self::Image => {
+                data.starts_with(b"\x89PNG\r\n\x1a\n")
+                    || data.starts_with(b"\xff\xd8\xff")
+                    || data.starts_with(b"GIF8")
+                    || (data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP"))
+            }
+        }
+    }
+}
+
 #[allow(unused)]
 struct ContentOPF {
     pub title: String,
     pub author: Option<String>,
     pub language: String,
     pub manifest: Manifest,
+    assets: HashMap<String, AssetKind>,
     pub spine: Spine,
     pub toc_id: Option<String>,
 }
@@ -64,9 +107,20 @@ struct NavPoint {
 
 type Chapter = HtmlContent;
 
+fn read_asset(reader: impl Read, size: u64) -> Option<Vec<u8>> {
+    const LIMIT: u64 = 24 * 1024 * 1024;
+    if size > LIMIT {
+        return None;
+    }
+    let mut data = Vec::new();
+    reader.take(LIMIT + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= LIMIT).then_some(data)
+}
+
 trait EpubArchive: Send + Sync {
     fn is_encrypted(&self) -> Result<bool>;
     fn content(&self, path: &str) -> Result<Vec<u8>>;
+    fn asset(&self, path: &str) -> Option<Vec<u8>>;
     fn string(&self, path: &str) -> Result<String> {
         Ok(String::from_utf8(self.content(path)?)?)
     }
@@ -102,6 +156,13 @@ impl<R: Read + Seek + Send> EpubArchive for EpubZipArchive<R> {
             .any(|name| name.is_ok_and(|name| name == "META-INF/encryption.xml")))
     }
 
+    fn asset(&self, path: &str) -> Option<Vec<u8>> {
+        let mut archive = self.zip().ok()?;
+        let file = archive.by_name(path).ok()?;
+        let size = file.size();
+        read_asset(file, size)
+    }
+
     fn content(&self, path: &str) -> Result<Vec<u8>> {
         match self.zip()?.by_name(path) {
             Ok(mut file) => {
@@ -132,21 +193,18 @@ impl EpubExtractedArchive {
         if !root.pop() {
             bail!("Invalid Extracted epub path");
         }
-        // needed?
-        if !root.exists() {
-            bail!("Extracted epub root not exists");
-        }
-        Ok(EpubExtractedArchive { root })
+        Ok(EpubExtractedArchive {
+            root: root.canonicalize()?,
+        })
     }
 
     #[inline]
-    fn target(&self, path: &str) -> PathBuf {
-        let names = path.split('/');
-        let mut target = self.root.clone();
-        for name in names {
-            target.push(name);
+    fn target(&self, path: &str) -> Result<PathBuf> {
+        let target = self.root.join(path).canonicalize()?;
+        if !target.starts_with(&self.root) {
+            bail!("Path outside EPUB root");
         }
-        target
+        Ok(target)
     }
 }
 
@@ -158,17 +216,18 @@ impl EpubArchive for EpubExtractedArchive {
 
     #[inline]
     fn content(&self, path: &str) -> Result<Vec<u8>> {
-        Ok(fs::read(self.target(path))?)
+        Ok(fs::read(self.target(path)?)?)
     }
 
-    #[inline]
-    fn string(&self, path: &str) -> Result<String> {
-        Ok(fs::read_to_string(self.target(path))?)
+    fn asset(&self, path: &str) -> Option<Vec<u8>> {
+        let file = fs::File::open(self.target(path).ok()?).ok()?;
+        let size = file.metadata().ok()?.len();
+        read_asset(file, size)
     }
 
     #[inline]
     fn exists(&self, path: &str) -> Result<bool> {
-        Ok(self.target(path).exists())
+        Ok(self.target(path).is_ok_and(|p| p.is_file()))
     }
 }
 
@@ -177,6 +236,7 @@ struct EpubBook {
     content_opf: ContentOPF,
     toc: Vec<NavPoint>,
     chapter_cache: HashMap<usize, Chapter>,
+    faces: HashMap<usize, Vec<HtmlFontFaceDesc>>,
     css_cache: FrozenMap<String, String>,
     #[cfg(feature = "gui")]
     images: FrozenMap<String, Vec<u8>>,
@@ -368,6 +428,35 @@ impl Book for EpubBook {
         self.chapter_cache.get(&self.chapter_index).unwrap().lines()
     }
 
+    fn trim_chapters(&mut self) {
+        self.chapter_cache.retain(|k, _| *k == self.chapter_index);
+        self.faces.retain(|k, _| *k == self.chapter_index);
+    }
+
+    fn embedded_image(&self, href: &str) -> Option<Vec<u8>> {
+        let cwd = path_cwd(chapter_path(self.chapter_index, &self.content_opf).ok()?);
+        let path = concat_path_str(cwd, href)?;
+        self.embedded(&path, AssetKind::Image)
+    }
+
+    fn embedded_font(&self, family: u16) -> Option<Vec<u8>> {
+        let names = self.font_families.get_index(family as usize)?;
+        for name in names.split(',') {
+            for face in self.faces.get(&self.chapter_index)? {
+                if face.family.eq_ignore_ascii_case(name.trim()) {
+                    for source in &face.sources {
+                        if let Some(data) =
+                            path_str(source).and_then(|path| self.embedded(&path, AssetKind::Font))
+                        {
+                            return Some(data);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn link_position(&mut self, line: usize, link_index: usize) -> Option<TraceInfo> {
         let full_path = chapter_path(self.chapter_index, &self.content_opf).ok()?;
         let cwd = path_cwd(full_path);
@@ -459,13 +548,12 @@ impl<'a> HtmlResolver for EpubResolver<'a> {
     }
 
     #[inline]
-    fn resolve(&self, path: &PathBuf, sub: &str) -> PathBuf {
-        let cwd = path.clone();
-        concat_path(cwd, sub)
+    fn resolve(&self, path: &PathBuf, sub: &str) -> Option<PathBuf> {
+        concat_path(path.clone(), sub)
     }
 
     fn css(&self, sub: &str) -> Option<(PathBuf, &str)> {
-        let mut full_path = concat_path(self.cwd.clone(), sub);
+        let mut full_path = concat_path(self.cwd.clone(), sub)?;
         let path = path_str(&full_path)?;
         let content =
             frozen_map_get!(self.css_cache, path, || { self.archive.string(&path).ok() })?;
@@ -624,6 +712,15 @@ struct Epub3NavDoc<'a> {
 }
 
 impl EpubBook {
+    // Only assets declared by the book may cross the WebView boundary.
+    fn embedded(&self, path: &str, kind: AssetKind) -> Option<Vec<u8>> {
+        if self.content_opf.assets.get(path) != Some(&kind) {
+            return None;
+        }
+        let data = self.archive.asset(path)?;
+        kind.accepts(&data).then_some(data)
+    }
+
     pub fn new(
         archive: Box<dyn EpubArchive>,
         loading_chapter: LoadingChapter,
@@ -706,6 +803,7 @@ impl EpubBook {
             content_opf,
             toc,
             chapter_cache,
+            faces: HashMap::new(),
             chapter_index,
             css_cache: Default::default(),
             #[cfg(feature = "gui")]
@@ -735,20 +833,19 @@ impl EpubBook {
                     css_cache: &self.css_cache,
                     custom_style: self.custom_style.as_ref().map(|s| s.as_ref()),
                 };
-                #[allow(unused)]
-                let (html_content, mut font_faces) = html_parser::parse(
+                let (html_content, font_faces) = html_parser::parse(
                     HtmlParseOptions::new(&html_str)
                         .with_font_family(&mut self.font_families)
                         .with_resolver(&resolve),
                 )?;
                 #[cfg(feature = "gui")]
                 {
-                    self.fonts.reload(font_faces, |path| {
+                    self.fonts.reload(font_faces.clone(), |path| {
                         let path_str = path_str(path)?;
-                        let content = self.archive.content(&path_str).ok()?;
-                        Some(content)
+                        self.archive.asset(&path_str)
                     });
                 }
+                self.faces.insert(chapter_index, font_faces);
                 v.insert(html_content)
             }
         };
@@ -987,12 +1084,20 @@ fn setup_content_opf(
         .to_string();
 
     let manifest = setup_manifest(opf.manifest, content_opf_dir);
+    let assets = manifest
+        .values()
+        .filter_map(|item| {
+            let kind = AssetKind::from_media_type(&item.media_type)?;
+            Some((item.href.clone(), kind))
+        })
+        .collect();
     let (spine, toc_id) = setup_spine(opf.spine, &manifest, archive)?;
     Ok(ContentOPF {
         title,
         author,
         language,
         manifest,
+        assets,
         spine,
         toc_id,
     })
@@ -1026,15 +1131,27 @@ fn chapter_path(chapter_index: usize, content_opf: &ContentOPF) -> Result<&str> 
     Ok(&item.href)
 }
 
-fn concat_path(mut path: PathBuf, mut sub_path: &str) -> PathBuf {
-    while sub_path.starts_with("../") {
-        path.pop();
-        sub_path = &sub_path[3..];
+// EPUB references are relative URLs. Resolve them against the document or
+// stylesheet directory, never as host filesystem paths or network URLs.
+fn concat_path(mut path: PathBuf, href: &str) -> Option<PathBuf> {
+    let href = href.split(['?', '#']).next()?;
+    if href.is_empty() || href.starts_with('/') {
+        return None;
     }
-    #[cfg(windows)]
-    let sub_path = &sub_path.replace("/", "\\");
-    path.push(sub_path);
-    path
+    for part in href.split('/') {
+        let name = percent_decode_str(part).decode_utf8().ok()?;
+        match name.as_ref() {
+            "" | "." => {}
+            ".." => {
+                if !path.pop() {
+                    return None;
+                }
+            }
+            s if s.contains([':', '/', '\\', '\0']) => return None,
+            s => path.push(s),
+        }
+    }
+    Some(path)
 }
 
 fn path_str(path: &PathBuf) -> Option<String> {
@@ -1047,7 +1164,7 @@ fn path_str(path: &PathBuf) -> Option<String> {
 
 #[inline]
 fn concat_path_str(path: PathBuf, sub_path: &str) -> Option<String> {
-    path_str(&concat_path(path, sub_path))
+    path_str(&concat_path(path, sub_path)?)
 }
 
 #[inline]

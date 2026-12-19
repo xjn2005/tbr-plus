@@ -15,7 +15,7 @@ export function selectionIn(root: HTMLElement, range: Range): Span | null {
     const before = document.createRange()
     before.selectNodeContents(row)
     before.setEnd(node, offset)
-    return { line: Number(row.dataset.line), offset: charOffset(row.textContent ?? '', before.toString().length) }
+    return { line: Number(row.dataset.line), offset: Number(row.dataset.offset ?? 0) + charOffset(row.textContent ?? '', before.toString().length) }
   }
   const start = point(range.startContainer, range.startOffset)
   const end = point(range.endContainer, range.endOffset)
@@ -24,19 +24,43 @@ export function selectionIn(root: HTMLElement, range: Range): Span | null {
     : null
 }
 
-export function segments(text: string, line: number, marks: Mark[]): Segment[] {
-  const active = marks.filter(m => m.selection.line <= line && m.selection.end_line >= line)
-  if (!active.length) return [{ text }]
+export type Run = { start: number; end: number; kind: string; value: number }
+export type Block = { text: string; line: number; offset: number; styles: Run[] }
+export type Part = Segment & { offset: number; classes: string[]; image: boolean; font?: number; size?: number; weight?: number }
+
+export function parts(row: Block, marks: Mark[]): Part[] {
+  const { line, text, offset, styles } = row
   const chars = Array.from(text)
-  const colors = new Array<string | undefined>(chars.length)
-  for (const { selection: s, color } of active) {
-    colors.fill(color, s.line === line ? s.start : 0, s.end_line === line ? s.end : chars.length)
+  const bounds = new Set([0, chars.length])
+  const active: { start: number; end: number; color: string }[] = []
+  for (const s of styles) { bounds.add(s.start); bounds.add(s.end) }
+  for (const { selection: s, color } of marks) {
+    if (s.line > line || s.end_line < line) continue
+    const start = s.line === line ? Math.max(0, s.start - offset) : 0
+    const end = s.end_line === line ? Math.min(chars.length, s.end - offset) : chars.length
+    if (start >= end) continue
+    active.push({ start, end, color })
+    bounds.add(start)
+    bounds.add(end)
   }
-  const result: Segment[] = []
-  for (let i = 0; i < chars.length;) {
-    const start = i++
-    while (i < chars.length && colors[i] === colors[start]) i++
-    result.push({ text: chars.slice(start, i).join(''), color: colors[start] })
-  }
-  return result
+  const sorted = [...bounds].sort((a, b) => a - b)
+  return sorted.slice(0, -1).map((start, i) => {
+    const part: Part = { text: chars.slice(start, sorted[i + 1]).join(''), offset: offset + start, classes: [], image: false }
+    for (const run of styles) {
+      if (run.start > start || run.end <= start) continue
+      switch (run.kind) {
+        case 'image': part.image = true; break
+        case 'font': part.font = run.value; break
+        case 'size': part.size = run.value; break
+        case 'weight': part.weight = run.value; break
+        default: part.classes.push('book-' + run.kind)
+      }
+    }
+    for (const mark of active) if (mark.start <= start && start < mark.end) part.color = mark.color
+    return part
+  })
+}
+
+export function segments(text: string, line: number, marks: Mark[]): Segment[] {
+  return parts({ text, line, offset: 0, styles: [] }, marks).map(({ text, color }) => color ? { text, color } : { text })
 }

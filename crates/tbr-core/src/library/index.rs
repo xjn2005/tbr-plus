@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use rusqlite::{Connection, params};
+mod incremental;
 
 use crate::annotations::BookId;
 
@@ -21,6 +22,7 @@ pub struct LibraryDocument {
 
 #[derive(Clone, Debug)]
 pub struct SearchHit {
+    pub offset: usize,
     pub book_id: BookId,
     pub book_title: String,
     pub source_path: Option<String>,
@@ -39,6 +41,8 @@ pub struct LibraryIndex {
 impl LibraryIndex {
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)?;
+        // Keep a search snapshot from blocking the background index writer.
+        connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.execute_batch(
             "
 create table if not exists library_documents (
@@ -78,11 +82,106 @@ create index if not exists library_documents_book on library_documents(book_id);
             "chapter_index",
             "integer not null default 0",
         )?;
+        ensure_column(
+            &connection,
+            "library_documents",
+            "char_offset",
+            "integer not null default 0",
+        )?;
+        connection.execute_batch(
+            "
+create table if not exists library_index_state (
+    book_id blob primary key,
+    path text not null,
+    stamp blob not null
+);
+create index if not exists library_location on library_documents(book_id,chapter_index,line,char_offset);
+create index if not exists library_path on library_documents(source_path);
+create index if not exists library_annotated on library_documents(book_id)
+    where note is not null or tags <> '';
+create table if not exists library_boundaries (
+    current_id integer primary key,
+    previous_id integer not null,
+    pair text not null collate nocase
+);
+create index if not exists library_boundary_pair on library_boundaries(pair);
+create trigger if not exists library_remove_boundary after delete on library_documents
+    when old.char_offset > 0 begin
+        delete from library_boundaries where current_id=old.document_id;
+    end;
+",
+        )?;
         Ok(Self { connection })
+    }
+
+    fn insert(transaction: &Connection, document: &LibraryDocument, offset: usize) -> Result<()> {
+        let tags = document.tags.join(" ");
+        transaction
+            .prepare_cached(
+                "insert into library_documents (book_id, book_title, source_path, chapter,
+             inner_book, chapter_index, line, body, note, tags, char_offset)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )?
+            .execute(params![
+                document.book_id.as_bytes().as_slice(),
+                document.book_title,
+                document.source_path,
+                document.chapter,
+                document.inner_book,
+                document.chapter_index,
+                document.line,
+                document.body,
+                document.note,
+                tags,
+                offset,
+            ])?;
+        let id = transaction.last_insert_rowid();
+        // A split inside a word or a Chinese bigram removes it from both FTS
+        // rows. Index just the boundary pair, keeping the source and note
+        // ranges disjoint. Never join across a skipped whitespace-only block.
+        if offset > 0 {
+            transaction
+                .prepare_cached(
+                    "insert into library_boundaries(current_id, previous_id, pair)
+                     select ?1, document_id, substr(body, -1) || substr(?2, 1, 1)
+                     from library_documents
+                     where book_id=?3 and chapter_index=?4 and line=?5 and inner_book=?6
+                       and char_offset < ?7 and char_offset + length(body) = ?7
+                     order by char_offset desc limit 1",
+                )?
+                .execute(params![
+                    id,
+                    document.body,
+                    document.book_id.as_bytes().as_slice(),
+                    document.chapter_index,
+                    document.line,
+                    document.inner_book,
+                    offset,
+                ])?;
+        }
+        transaction
+            .prepare_cached(
+                "insert into library_fts(rowid, title, chapter, body, note, tags)
+             values (?, ?, ?, ?, ?, ?)",
+            )?
+            .execute(params![
+                id,
+                searchable(&document.book_title),
+                searchable(&document.chapter),
+                searchable(&document.body),
+                document.note.as_deref().map(searchable),
+                searchable(&tags),
+            ])?;
+
+        Ok(())
     }
 
     pub fn replace_book(&mut self, book_id: &BookId, documents: &[LibraryDocument]) -> Result<()> {
         let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "delete from library_index_state where book_id=?",
+            [book_id.as_bytes().as_slice()],
+        )?;
         let old_ids = {
             let mut old = transaction
                 .prepare("select document_id from library_documents where book_id = ?")?;
@@ -98,27 +197,7 @@ create index if not exists library_documents_book on library_documents(book_id);
             [book_id.as_bytes().as_slice()],
         )?;
         for document in documents {
-            let tags = document.tags.join(" ");
-            transaction.execute(
-                "insert into library_documents (book_id, book_title, source_path, chapter, inner_book, chapter_index, line, body, note, tags)
-                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![
-                    document.book_id.as_bytes().as_slice(), document.book_title, document.source_path, document.chapter,
-                    document.inner_book as i64, document.chapter_index as i64, document.line as i64, document.body, document.note, tags,
-                ],
-            )?;
-            let id = transaction.last_insert_rowid();
-            transaction.execute(
-                "insert into library_fts(rowid, title, chapter, body, note, tags) values (?, ?, ?, ?, ?, ?)",
-                params![
-                    id,
-                    searchable(&document.book_title),
-                    searchable(&document.chapter),
-                    searchable(&document.body),
-                    document.note.as_deref().map(searchable),
-                    searchable(&tags),
-                ],
-            )?;
+            Self::insert(&transaction, document, 0)?;
         }
         transaction.commit()?;
         Ok(())
@@ -131,6 +210,10 @@ create index if not exists library_documents_book on library_documents(book_id);
         documents: &[LibraryDocument],
     ) -> Result<()> {
         let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "delete from library_index_state where book_id=?",
+            [book_id.as_bytes().as_slice()],
+        )?;
         let old_ids = {
             let mut statement = transaction.prepare(
                 "select document_id from library_documents where book_id = ? and chapter = ?",
@@ -150,48 +233,38 @@ create index if not exists library_documents_book on library_documents(book_id);
             params![book_id.as_bytes().as_slice(), chapter],
         )?;
         for document in documents {
-            let tags = document.tags.join(" ");
-            transaction.execute(
-                "insert into library_documents (book_id, book_title, source_path, chapter, inner_book, chapter_index, line, body, note, tags)
-                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![document.book_id.as_bytes().as_slice(), document.book_title, document.source_path, document.chapter, document.inner_book as i64, document.chapter_index as i64, document.line as i64, document.body, document.note, tags],
-            )?;
-            let id = transaction.last_insert_rowid();
-            transaction.execute(
-                "insert into library_fts(rowid, title, chapter, body, note, tags) values (?, ?, ?, ?, ?, ?)",
-                params![id, searchable(&document.book_title), searchable(&document.chapter), searchable(&document.body), document.note.as_deref().map(searchable), searchable(&tags)],
-            )?;
+            Self::insert(&transaction, document, 0)?;
         }
         transaction.commit()?;
         Ok(())
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let query = searchable(query)
+        let terms = searchable(query)
             .split_whitespace()
             .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(" ");
-        if query.is_empty() {
+        if terms.is_empty() {
             return Ok(vec![]);
         }
         let mut statement = self.connection.prepare(
             "
-select d.book_id, d.book_title, d.source_path, d.chapter, d.inner_book, d.chapter_index, d.line, d.body, d.note, d.tags,
-       bm25(library_fts, 5.0, 3.0, 1.0, 4.0, 4.0) as relevance
+select d.book_id, d.book_title, d.source_path, d.chapter, d.inner_book, d.chapter_index, d.line, d.body, d.note, d.char_offset
 from library_fts
 join library_documents d on d.document_id = library_fts.rowid
 where library_fts match ?
-order by relevance
+order by bm25(library_fts, 5.0, 3.0, 1.0, 4.0, 4.0)
 limit ?
 ",
         )?;
-        let hits = statement.query_map(params![query, limit as i64], |row| {
+        let hit = |row: &rusqlite::Row<'_>| {
             let bytes: Vec<u8> = row.get(0)?;
             let book_id =
                 BookId::from_bytes(bytes.as_slice()).ok_or(rusqlite::Error::InvalidQuery)?;
             let source_path = row.get::<_, String>(2)?;
             Ok(SearchHit {
+                offset: row.get(9)?,
                 book_id,
                 book_title: row.get(1)?,
                 source_path: (!source_path.is_empty()).then_some(source_path),
@@ -202,8 +275,46 @@ limit ?
                 body: row.get(7)?,
                 note: row.get(8)?,
             })
-        })?;
-        Ok(hits.collect::<rusqlite::Result<Vec<_>>>()?)
+        };
+        let mut hits = statement
+            .query_map(params![terms, limit as i64], hit)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if hits.len() == limit {
+            return Ok(hits);
+        }
+        // Probe each possible split of the literal query by its indexed pair.
+        // Only return matches that actually span the two adjacent source rows.
+        let mut boundaries = self.connection.prepare(
+            "with recursive cuts(i) as (
+                 select 1 where length(?1) > 1
+                 union all select i + 1 from cuts where i + 1 < length(?1)
+             )
+             select d.book_id, d.book_title, d.source_path, d.chapter, d.inner_book,
+                    d.chapter_index, d.line, substr(p.body, -i) || d.body, d.note, d.char_offset - i
+             from cuts
+             join library_boundaries b on b.pair=substr(?1,i,2)
+             join library_documents p on p.document_id=b.previous_id
+             join library_documents d on d.document_id=b.current_id
+             where substr(p.body,-i)=substr(?1,1,i) collate nocase
+               and substr(d.body,1,length(?1)-i)=substr(?1,i+1) collate nocase
+             limit ?2",
+        )?;
+        for result in boundaries.query_map(params![query.trim(), limit as i64], hit)? {
+            let found = result?;
+            if hits.iter().any(|h| {
+                h.book_id == found.book_id
+                    && h.inner_book == found.inner_book
+                    && h.chapter_index == found.chapter_index
+                    && h.line == found.line
+            }) {
+                continue;
+            }
+            hits.push(found);
+            if hits.len() == limit {
+                break;
+            }
+        }
+        Ok(hits)
     }
 }
 

@@ -3,10 +3,12 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Mutex, mpsc},
+    thread,
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tbr_core::{
     annotations::{AnnotationStore, NewAnnotation},
@@ -14,12 +16,13 @@ use tbr_core::{
     container::title_for_filename,
     library::{LibraryIndex, SearchHit},
     list::Listable,
-    reader::{Chapter, Location, Note, Reader, Selection},
+    reader::{Block, Chapter, IndexJob, Location, Note, PreparedBook, Reader, Selection},
 };
 
 struct Desktop {
     config: Configuration,
     store: AnnotationStore,
+    jobs: mpsc::Sender<(u32, IndexJob, bool)>,
     index: LibraryIndex,
     hits: Vec<SearchHit>,
     active: Option<Reader>,
@@ -43,7 +46,7 @@ struct Entry {
 }
 
 impl Desktop {
-    fn new() -> Result<Self> {
+    fn new(app: AppHandle) -> Result<Self> {
         let (dir, cache) =
             if let Some(dir) = std::env::var_os("TBR_DATA_DIR").filter(|dir| !dir.is_empty()) {
                 let dir = PathBuf::from(dir);
@@ -61,10 +64,38 @@ impl Desktop {
             };
         let (_, config) = load_config(None, dir.join("tbr.toml"), &dir, &cache)?;
         let db = dir.join("tbr-plus.sqlite");
+        let index = LibraryIndex::open(&db)?;
+        let worker_store = AnnotationStore::open(&db)?;
+        let mut worker_index = LibraryIndex::open(&db)?;
+        let (jobs, queue) = mpsc::channel::<(u32, IndexJob, bool)>();
+        thread::Builder::new()
+            .name("library-index".into())
+            .spawn(move || {
+                while let Ok(first) = queue.recv() {
+                    // A burst of edits needs one read of the latest saved notes.
+                    let mut pending = BTreeMap::new();
+                    for (revision, job, force) in std::iter::once(first).chain(queue.try_iter()) {
+                        let (_, rebuild) = pending.entry(revision).or_insert((job, false));
+                        *rebuild |= force;
+                    }
+                    for (revision, (job, force)) in pending {
+                        let notify = |percent: u8, error: Option<String>| {
+                            let _ = app.emit("library-progress", (revision, percent, error));
+                        };
+                        notify(0, None);
+                        let result =
+                            job.run(&worker_store, &mut worker_index, force, |n| notify(n, None));
+                        if let Err(error) = result {
+                            notify(100, Some(error.to_string()));
+                        }
+                    }
+                }
+            })?;
         Ok(Self {
             config,
+            jobs,
             store: AnnotationStore::open(&db)?,
-            index: LibraryIndex::open(&db)?,
+            index,
             hits: Vec::new(),
             active: None,
             initial: std::env::args_os()
@@ -75,13 +106,32 @@ impl Desktop {
         })
     }
 
-    fn open(&mut self, path: &Path, location: Option<Location>) -> Result<Page> {
-        let mut reader = Reader::open(path, &self.config, &mut self.store)?;
+    // Book opening and annotation writes have already succeeded. Report any
+    // scheduling failure separately so callers do not retry a saved edit.
+    fn queue_index(&self, app: &AppHandle, reader: &Reader, revision: u32, force: bool) {
+        let result = reader.background_index().and_then(|job| {
+            self.jobs
+                .send((revision, job, force))
+                .map_err(|_| anyhow::anyhow!("索引服务已停止"))
+        });
+        if let Err(error) = result {
+            let _ = app.emit("library-progress", (revision, 100, Some(error.to_string())));
+        }
+    }
+
+    fn open(
+        &mut self,
+        app: &AppHandle,
+        book: PreparedBook,
+        location: Option<Location>,
+    ) -> Result<Page> {
+        let mut reader = book.open(&self.config, &mut self.store)?;
         if let Some(location) = location {
             reader.navigate(&self.config, location)?;
         }
         let notes = reader.notes(&self.store)?;
         let chapter = reader.chapter();
+        self.queue_index(app, &reader, self.revision + 1, false);
         self.active = Some(reader);
         self.revision += 1;
         Ok(Page {
@@ -148,13 +198,13 @@ async fn open_book(
     source: String,
     index: usize,
 ) -> Reply<Option<Page>> {
-    match source.as_str() {
-        "initial" => access(&state, |db| {
-            db.initial
-                .take()
-                .map(|path| db.open(&path, None))
-                .transpose()
-        }),
+    let (path, location) = match source.as_str() {
+        "initial" => {
+            let Some(path) = access(&state, |db| Ok(db.initial.take()))? else {
+                return Ok(None);
+            };
+            (path, None)
+        }
         "file" => {
             let Some(file) = app
                 .dialog()
@@ -170,7 +220,7 @@ async fn open_book(
                 return Ok(None);
             };
             let path = file.into_path().map_err(|e| e.to_string())?;
-            access(&state, |db| db.open(&path, None).map(Some))
+            (path, None)
         }
         "recent" => access(&state, |db| {
             let records = db.config.history(None, None)?;
@@ -178,8 +228,8 @@ async fn open_book(
                 .iter()
                 .find(|r| r.id() == index)
                 .context("阅读记录已变更")?;
-            db.open(Path::new(&record.filename), None).map(Some)
-        }),
+            Ok((PathBuf::from(&record.filename), None))
+        })?,
         "search" => access(&state, |db| {
             let hit = db.hits.get(index).context("请重新搜索")?;
             ensure!(hit.inner_book == 0, "请在 GTK 版中打开合订本");
@@ -187,12 +237,18 @@ async fn open_book(
             let target = Location {
                 chapter: hit.chapter_index,
                 line: hit.line,
-                offset: 0,
+                offset: hit.offset,
             };
-            db.open(Path::new(&path), Some(target)).map(Some)
-        }),
-        _ => Err("无效的书籍来源".into()),
-    }
+            Ok((PathBuf::from(path), Some(target)))
+        })?,
+        _ => return Err("无效的书籍来源".into()),
+    };
+    // Scanning a large TXT must not hold the current reader's session lock.
+    let book = tauri::async_runtime::spawn_blocking(move || PreparedBook::new(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))?;
+    access(&state, |db| db.open(&app, book, location).map(Some))
 }
 
 #[tauri::command]
@@ -237,6 +293,7 @@ enum Change {
 
 #[tauri::command]
 async fn change_note(
+    app: AppHandle,
     state: Session<'_>,
     revision: u32,
     chapter: usize,
@@ -275,18 +332,55 @@ async fn change_note(
                 db.store.delete(id)?;
             }
         }
+        db.queue_index(&app, reader, revision, false);
         reader.notes(&db.store)
     })
 }
 
 #[tauri::command]
-async fn index_book(state: Session<'_>, revision: u32) -> Reply<usize> {
+async fn index_book(app: AppHandle, state: Session<'_>, revision: u32) -> Reply<()> {
     access(&state, |db| {
-        db.reader(revision)?;
-        db.active
-            .as_ref()
-            .context("请先打开一本书")?
-            .index(&db.store, &mut db.index)
+        db.queue_index(&app, db.reader(revision)?, revision, true);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+async fn read_window(
+    state: Session<'_>,
+    revision: u32,
+    chapter: usize,
+    index: usize,
+) -> Reply<Vec<Block>> {
+    access(&state, |db| {
+        let reader = db.reader(revision)?;
+        ensure!(chapter == reader.current_chapter(), "章节已变更");
+        reader.window(index)
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Asset {
+    Image { line: usize, offset: usize },
+    Font { id: u16 },
+}
+
+#[tauri::command]
+async fn read_asset(
+    state: Session<'_>,
+    revision: u32,
+    chapter: usize,
+    asset: Asset,
+) -> Reply<tauri::ipc::Response> {
+    access(&state, |db| {
+        let reader = db.reader(revision)?;
+        ensure!(chapter == reader.current_chapter(), "章节已变更");
+        let data = match asset {
+            Asset::Image { line, offset } => reader.image(line, offset),
+            Asset::Font { id } => reader.font(id),
+        };
+        Ok(tauri::ipc::Response::new(data.unwrap_or_default()))
     })
 }
 
@@ -310,8 +404,13 @@ async fn export_notes(app: AppHandle, state: Session<'_>, revision: u32) -> Repl
 fn main() -> Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(Desktop::new()?))
+        .setup(|app| {
+            app.manage(Mutex::new(Desktop::new(app.handle().clone())?));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            read_window,
+            read_asset,
             recent,
             search,
             open_book,

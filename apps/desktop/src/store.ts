@@ -1,10 +1,12 @@
 import { ref, watch, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { Span } from './positions'
 
 export type Location = { chapter: number; line: number; offset: number }
-export type Chapter = { title: string; heading: string | null; count: number; location: Location; lines: string[] }
+export type Chapter = { title: string; heading: string | null; count: number; location: Location; window: number; windows: number }
 export type Entry = { key: number; title: string; chapter: number; text: string | null }
 export type Note = { id: number; quote: string; selection: Span; chapter: number; note: string | null; tags: string[]; color: string; starred: boolean }
 type Page = { revision: number; chapter: Chapter; notes: Note[] }
@@ -16,6 +18,9 @@ export const useReader = defineStore('reader', () => {
   const results = ref<Entry[]>([])
   const revision = ref(0)
   const busy = ref(false)
+  const paged = ref(localStorage.paged === 'true')
+  const indexStatus = ref('')
+  watch(paged, value => { localStorage.paged = String(value) })
   const message = ref('')
   const theme = ref(localStorage.theme === 'dark' ? 'dark' : 'paper')
   const vertical = ref(localStorage.vertical === 'true')
@@ -26,8 +31,9 @@ export const useReader = defineStore('reader', () => {
     localStorage.size = String(size.value)
   })
 
+  let closing = false
   async function run(task: () => Promise<void>) {
-    if (busy.value) return
+    if (busy.value || closing) return
     busy.value = true
     message.value = ''
     try {
@@ -44,11 +50,25 @@ export const useReader = defineStore('reader', () => {
     history.value = await invoke<Entry[]>('recent')
   }
 
-  function open(source: 'initial' | 'file' | 'recent' | 'search', index = 0) {
+  // While the native session switches, the DOM still describes the old book.
+  // Fence its scroll callbacks and wait for the new location before closing.
+  let navigation: Promise<void> | undefined
+  function switchPage(task: () => Promise<void>) {
     return run(async () => {
+      navigation = task()
+      try { await navigation }
+      finally { navigation = undefined }
+    })
+  }
+
+  function open(source: 'initial' | 'file' | 'recent' | 'search', index = 0) {
+    return switchPage(async () => {
+      await flush()
       const page = await invoke<Page | null>('open_book', { source, index })
       if (!page) return
       revision.value = page.revision
+      indexStatus.value = progress.get(page.revision) ?? '等待索引'
+      progress.clear()
       notes.value = page.notes
       chapter.value = page.chapter
       await refresh()
@@ -56,16 +76,60 @@ export const useReader = defineStore('reader', () => {
   }
 
   function go(location: Location) {
-    return run(async () => {
+    return switchPage(async () => {
+      await pending
       chapter.value = await invoke<Chapter>('navigate', { revision: revision.value, location, saveOnly: false })
     })
   }
 
-  async function remember(location: Location) {
-    if (busy.value || !chapter.value) return
-    try {
-      await invoke('navigate', { revision: revision.value, location, saveOnly: true })
-    } catch (error) { message.value = String(error) }
+  // Serialize writes and skip superseded pages when IPC is slower than paging.
+  let pending = Promise.resolve()
+  let latest = 0
+  let capture: (() => Location | undefined) | undefined
+  function setCapture(callback?: () => Location | undefined) { capture = callback }
+  function remember(location: Location) {
+    if (navigation || closing) return pending
+    return write(location)
+  }
+  function write(location: Location) {
+    const sequence = ++latest
+    const args = { revision: revision.value, location, saveOnly: true }
+    const saved = pending.then(() => {
+      if (sequence === latest) return invoke<void>('navigate', args)
+    })
+    pending = saved.catch(error => { message.value = String(error) })
+    return saved
+  }
+  async function flush() {
+    const position = capture?.()
+    if (position) await write(position)
+    else await pending
+  }
+
+  const progress = new Map<number, string>()
+  async function init() {
+    if (isTauri()) {
+      await getCurrentWindow().onCloseRequested(async event => {
+        if (closing) { event.preventDefault(); return }
+        closing = true
+        try {
+          await navigation?.catch(() => { /* run reports the failed navigation */ })
+          await flush()
+        }
+        catch (error) {
+          event.preventDefault()
+          closing = false
+          message.value = '进度保存失败，请重试。' + String(error)
+        }
+      })
+      await listen<[number, number, string | null]>('library-progress', ({ payload: [id, percent, error] }) => {
+        const status = error ? '索引失败 · ' + error : percent === 100 ? '书库已索引' : '索引中 ' + percent + '%'
+        if (id === revision.value) indexStatus.value = status
+        else if (id > revision.value) progress.set(id, status)
+      })
+    }
+    await run(refresh)
+    if (!message.value) await open('initial')
   }
 
   function change(change: Record<string, unknown>) {
@@ -80,8 +144,7 @@ export const useReader = defineStore('reader', () => {
 
   function indexBook() {
     return run(async () => {
-      const count = await invoke<number>('index_book', { revision: revision.value })
-      message.value = '已更新书库索引，共 ' + count + ' 个片段'
+      await invoke('index_book', { revision: revision.value })
     })
   }
 
@@ -92,5 +155,5 @@ export const useReader = defineStore('reader', () => {
   }
 
   return { chapter, notes, history, results, revision, busy, message, theme, vertical, size,
-    open, go, remember, change, search, indexBook, exportNotes, init: async () => { await run(refresh); if (!message.value) await open('initial') } }
+    open, go, remember, setCapture, change, search, indexBook, exportNotes, init, paged, indexStatus }
 })

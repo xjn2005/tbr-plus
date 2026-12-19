@@ -1,21 +1,35 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { useReader, type Location } from './store'
-import { selectionIn, segments, type Span } from './positions'
+import { selectionIn, parts, type Span, type Block } from './positions'
+import { ChapterAssets, firstVisible, geometry, release, restorePosition, type Slice } from './windows'
 
 const emit = defineEmits<{ select: [span: Span] }>()
 const reader = useReader()
 const view = ref<HTMLElement>()
+const slices = shallowRef<Slice[]>([])
 const percent = ref(0)
+const pageNumber = ref(1)
+const pages = ref(1)
 const number = computed(() => reader.chapter?.location.chapter ?? 0)
-const lines = computed(() => {
+const content = computed(() => {
   const marks = reader.notes.filter(n => n.chapter === number.value)
-  return reader.chapter?.lines.map((text, i) => segments(text, i, marks))
+  return slices.value.map(slice => ({
+    ...slice, rows: slice.rows.map(row => ({ ...row, tag: element(row), parts: parts(row, marks) })),
+  }))
 })
+function element(row: Block) {
+  return row.styles.find(s => /^(h[1-6]|blockquote)$/.test(s.kind))?.kind ?? 'p'
+}
+
+let assets: ChapterAssets | undefined
 let timer = 0
-let location: Location | undefined
+let position: Location | undefined
+let loading = false
 let restoring = false
+let wheelUntil = 0
+let generation = 0
 
 function select() {
   const selection = window.getSelection()
@@ -24,125 +38,190 @@ function select() {
   if (span) emit('select', span)
 }
 
+function axis() { return geometry(view.value!, reader.vertical, reader.paged) }
+
 function updateProgress() {
-  const el = view.value!
-  const range = reader.vertical ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight
-  const distance = reader.vertical ? Math.abs(el.scrollLeft) : el.scrollTop
-  percent.value = range > 0 ? Math.min(100, Math.round(100 * distance / range)) : 100
+  if (!view.value || !reader.chapter || !slices.value.length) return
+  const { size, max, distance, start, end } = axis()
+  pages.value = Math.max(1, Math.round(max / size) + 1)
+  pageNumber.value = Math.round(distance / size) + 1
+  let finished = 0
+  if (reader.paged) {
+    finished = slices.value[0].index + pageNumber.value / pages.value
+  } else {
+    for (const block of view.value.querySelectorAll<HTMLElement>('[data-window]')) {
+      const r = block.getBoundingClientRect()
+      if (start(r) >= size) break
+      finished = Number(block.dataset.window) + Math.min(1, (size - start(r)) / Math.max(1, end(r) - start(r)))
+    }
+  }
+  percent.value = Math.min(100, Math.round(100 * finished / reader.chapter.windows))
 }
 
-function visiblePosition(): Location {
-  const el = view.value!
-  const bounds = el.getBoundingClientRect()
-  const before = (r: DOMRect) => reader.vertical ? r.left >= bounds.right : r.bottom <= bounds.top
-  const rows = el.children
-  let lo = 0, hi = rows.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (before(rows[mid].getBoundingClientRect())) lo = mid + 1
-    else hi = mid
-  }
-  const row = rows[lo]
-  let offset = 0
-  for (const span of row.children) {
-    const text = span.textContent ?? ''
-    if (before(span.getBoundingClientRect())) {
-      offset += Array.from(text).length
-      continue
-    }
-    if (!span.firstChild) break
-    const chars = Array.from(text)
-    const range = document.createRange()
-    let start = 0, end = chars.length
-    while (start < end) {
-      const mid = (start + end) >> 1
-      range.setStart(span.firstChild, chars.slice(0, mid).join('').length)
-      range.setEnd(span.firstChild, chars.slice(0, mid + 1).join('').length)
-      if (before(range.getBoundingClientRect())) start = mid + 1
-      else end = mid
-    }
-    offset += start
-    break
-  }
-  return { chapter: number.value, line: lo, offset }
+function capture(vertical = reader.vertical, paged = reader.paged) {
+  clearTimeout(timer)
+  if (view.value && !restoring && slices.value.length)
+    position = firstVisible(view.value, geometry(view.value, vertical, paged), number.value) ?? position
+  return position
+}
+
+function save() {
+  const at = capture()
+  if (at) void reader.remember(at).catch(() => { /* the store displays save errors */ })
 }
 
 function scrolled() {
   updateProgress()
-  if (restoring) return
+  if (restoring || !view.value || !slices.value.length) return
   clearTimeout(timer)
-  timer = window.setTimeout(() => {
-    if (!view.value?.children.length) return
-    location = visiblePosition()
-    void reader.remember(location)
-  }, 180)
+  timer = window.setTimeout(save, 160)
+  if (!reader.paged && !loading) {
+    const { distance, max, size } = axis()
+    if (distance < size && slices.value[0].index > 0) void extend(-1)
+    else if (max - distance < size) void extend(1)
+  }
 }
 
-async function restore(target?: Location) {
+function reset() {
+  generation++
   clearTimeout(timer)
-  restoring = true
-  await nextTick()
-  const el = view.value
-  if (!el || !target) { restoring = false; return }
-  const row = el.children[target.line]
-  el.scrollTo(0, 0)
-  if (row && (target.line || target.offset)) {
-    let rect = row.getBoundingClientRect()
-    let offset = target.offset
-    for (const span of row.children) {
-      const chars = Array.from(span.textContent ?? '')
-      if (offset >= chars.length) { offset -= chars.length; continue }
-      if (span.firstChild) {
-        const range = document.createRange()
-        range.setStart(span.firstChild, chars.slice(0, offset).join('').length)
-        range.setEnd(span.firstChild, chars.slice(0, offset + 1).join('').length)
-        rect = range.getBoundingClientRect()
-      }
-      break
+  assets?.dispose()
+  slices.value.forEach(release)
+  slices.value = []
+  loading = false
+}
+
+// Pin a retained window in CSS pixels so an append, prepend or eviction
+// doesn't snap a partially visible line to the top of the viewport.
+async function extend(direction: number) {
+  const old = slices.value
+  if (!assets || !old.length || loading || !reader.chapter) return
+  const index = direction < 0 ? old[0].index - 1 : old[old.length - 1].index + 1
+  if (index < 0 || index >= reader.chapter.windows) return
+  const token = generation
+  loading = true
+  try {
+    const slice = await assets.load(index)
+    if (token !== generation || !view.value) { release(slice); return }
+    const before = axis()
+    const pin = (direction < 0 ? view.value.firstElementChild : view.value.lastElementChild)!
+    const start = before.start(pin.getBoundingClientRect())
+    const next = direction < 0 ? [slice, ...old] : [...old, slice]
+    if (next.length > 3) {
+      // The reader may have reversed direction while the IPC call was pending.
+      const evicted = (direction < 0 ? view.value.lastElementChild : view.value.firstElementChild)!
+      const rect = evicted.getBoundingClientRect()
+      if (before.start(rect) < before.size && before.end(rect) > 0) { release(slice); return }
+      release(direction < 0 ? next.pop()! : next.shift()!)
     }
-    const box = el.getBoundingClientRect()
-    if (reader.vertical) el.scrollLeft = rect.right - box.right + 16
-    else el.scrollTop = rect.top - box.top - 16
+    restoring = true
+    slices.value = next
+    await nextTick()
+    if (token !== generation || !view.value) return
+    const after = axis()
+    after.move(after.distance + after.start(pin.getBoundingClientRect()) - start)
+    updateProgress()
+  } catch (e) {
+    if (token === generation) reader.message = String(e)
+  } finally {
+    if (token === generation) { loading = false; restoring = false }
   }
+}
+
+async function show(index: number, target?: Location, last = false) {
+  const chapter = reader.chapter
+  if (!chapter) return
+  // A close while fetching the next window must keep the last visible page,
+  // not fall back to where the chapter was originally opened.
+  position = target ?? capture() ?? chapter.location
+  reset()
+  const token = generation
+  restoring = true
+  loading = true
+  assets = new ChapterAssets(reader.revision, number.value)
+  try {
+    const slice = await assets.load(index)
+    if (token !== generation) { release(slice); return }
+    slices.value = [slice]
+    await nextTick()
+    const el = view.value
+    if (!el || token !== generation) return
+    el.scrollTo(0, 0)
+    if (last) axis().move(axis().max)
+    else if (target) restorePosition(el, axis(), target)
+    restoring = false
+    loading = false
+    updateProgress()
+    if (!target) save()
+    if (!reader.paged) {
+      if (index > 0) await extend(-1)
+      if (token === generation && index + 1 < chapter.windows) await extend(1)
+    }
+  } catch (e) {
+    if (token === generation) reader.message = String(e)
+  } finally {
+    if (token === generation) { loading = false; restoring = false }
+  }
+}
+
+function reflow() {
+  if (!view.value || !position || !slices.value.length) return
+  restorePosition(view.value, axis(), position)
   updateProgress()
-  requestAnimationFrame(() => { restoring = false })
 }
 
 watch(() => reader.chapter, chapter => {
-  location = chapter?.location
-  void restore(location)
+  if (chapter) void show(chapter.window, chapter.location)
 }, { immediate: true })
-watch(() => [reader.vertical, reader.size], () => restore(location))
-const resize = new ResizeObserver(() => {
-  if (!restoring && location) void restore(location)
+watch(() => [reader.vertical, reader.size, reader.paged] as const, async (_, [vertical, , paged]) => {
+  if (!slices.value.length) return
+  const target = capture(vertical, paged)
+  if (!target) return
+  const current = [...slices.value].reverse().find(s => {
+    const first = s.rows[0]
+    return first.line < target.line || (first.line === target.line && first.offset <= target.offset)
+  })
+  await show(current?.index ?? slices.value[0].index, target)
 })
-onMounted(() => { if (view.value) resize.observe(view.value) })
-onBeforeUnmount(() => {
-  clearTimeout(timer)
-  resize.disconnect()
+const resize = new ResizeObserver(() => { if (!loading && !restoring) reflow() })
+onMounted(() => {
+  reader.setCapture(capture)
+  if (view.value) resize.observe(view.value)
 })
+onBeforeUnmount(() => { reader.setCapture(); reset(); resize.disconnect() })
 
-function turn(direction: number) {
+async function turn(direction: number) {
   const el = view.value
-  if (!el) return
-  const v = reader.vertical
-  const at = v ? Math.abs(el.scrollLeft) : el.scrollTop
-  const size = v ? el.clientWidth : el.clientHeight
-  const max = (v ? el.scrollWidth : el.scrollHeight) - size
-  if (direction > 0 ? at < max - 1 : at > 1) {
-    const delta = Math.max(1, size - reader.size * 2.5) * direction
-    el.scrollBy({ left: v ? -delta : 0, top: v ? 0 : delta, behavior: 'smooth' })
+  const chapter = reader.chapter
+  if (!el || !chapter || !slices.value.length || restoring) return
+  const { distance, max, size, move } = axis()
+  if (direction > 0 ? distance < max - 1 : distance > 1) {
+    if (reader.paged) {
+      move((Math.round(distance / size) + direction) * size)
+      updateProgress()
+      save()
+    } else move(distance + Math.max(1, size - reader.size * 2.5) * direction)
+    return
+  }
+  const index = direction < 0 ? slices.value[0].index - 1 : slices.value[slices.value.length - 1].index + 1
+  if (index >= 0 && index < chapter.windows) {
+    await show(index, undefined, direction < 0)
   } else {
-    const chapter = number.value + direction
-    if (chapter >= 0 && chapter < (reader.chapter?.count ?? 0))
-      void reader.go({ chapter, line: 0, offset: 0 })
+    const adjacent = number.value + direction
+    if (adjacent >= 0 && adjacent < chapter.count)
+      await reader.go({ chapter: adjacent, line: direction < 0 ? Number.MAX_SAFE_INTEGER : 0, offset: direction < 0 ? Number.MAX_SAFE_INTEGER : 0 })
   }
 }
-
 function wheel(e: WheelEvent) {
-  if (reader.vertical && e.deltaY && !e.ctrlKey) {
+  if (e.ctrlKey || !e.deltaY) return
+  if (reader.paged) {
     e.preventDefault()
-    view.value!.scrollLeft -= e.deltaY
+    if (performance.now() < wheelUntil) return
+    wheelUntil = performance.now() + 300
+    void turn(Math.sign(e.deltaY))
+  } else if (reader.vertical && view.value) {
+    e.preventDefault()
+    view.value.scrollLeft -= e.deltaY
   }
 }
 defineExpose({ turn })
@@ -151,15 +230,28 @@ defineExpose({ turn })
 <template>
   <section v-if="reader.chapter" class="pane">
     <div class="reading-frame">
-      <article ref="view" tabindex="0" :class="{ vertical: reader.vertical }"
+      <article ref="view" tabindex="0" :class="{ vertical: reader.vertical, paged: reader.paged }"
         :style="{ fontSize: reader.size + 'px' }" @scroll="scrolled" @wheel="wheel"
-        @pointerup="select" @keyup.shift="select"><p v-for="(parts, i) in lines" :key="i"
-          :data-line="i"><span v-for="(part, j) in parts" :key="j" :class="part.color">{{ part.text }}</span></p></article>
+        @pointerup="select" @keyup.shift="select">
+        <div v-for="slice in content" :key="slice.index" :data-window="slice.index">
+          <component :is="row.tag" v-for="row in slice.rows" :key="row.line + '-' + row.offset"
+            :data-line="row.line" :data-offset="row.offset">
+            <span v-for="part in row.parts" :key="part.offset" :data-char="part.offset"
+              :class="[part.classes, part.color]"
+              :style="{ fontWeight: part.weight, fontSize: part.size ? part.size + 'em' : undefined,
+                fontFamily: part.font != null ? 'BookFont' + part.font + ', serif' : undefined }"><template
+                v-if="part.image && slice.images.has(row.line + '-' + part.offset)"><span class="image-marker">{{ part.text }}</span><img
+                  :src="slice.images.get(row.line + '-' + part.offset)" alt="插图"></template><template
+                v-else>{{ part.text }}</template></span>
+          </component>
+        </div>
+      </article>
     </div>
     <footer class="flex items-center gap-4">
       <button title="上一页" @click="turn(-1)"><ChevronLeft /></button>
       <span>第 {{ number + 1 }} / {{ reader.chapter.count }} 章</span>
       <div class="track grow"><div :style="{ width: percent + '%' }"></div></div>
+      <span v-if="reader.paged">本段 {{ pageNumber }} / {{ pages }} 页</span>
       <span>本章 {{ percent }}%</span>
       <button title="下一页" @click="turn(1)"><ChevronRight /></button>
     </footer>
