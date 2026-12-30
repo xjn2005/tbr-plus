@@ -191,3 +191,66 @@ fn interrupted_index_retries_without_duplicate_hits() -> Result<()> {
     assert_eq!(index.search("chapter", 300)?.len(), 200);
     Ok(())
 }
+
+#[test]
+fn search_preserves_mixed_words_and_migrates_legacy_rows() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let dir = fixture.path().to_path_buf();
+    let path = dir.join("mixed.txt");
+    fs::write(
+        &path,
+        format!(
+            "读书笔记\n我在学Rust编程\n甲，乙\n甲乙，后来乙丙\n{}关键位置",
+            "𠮷".repeat(500)
+        ),
+    )?;
+    let db = dir.join("library.sqlite");
+    let (_, config) = load_config(None, dir.join("tbr.toml"), &dir, &dir)?;
+    let mut store = AnnotationStore::open(&db)?;
+    let mut index = LibraryIndex::open(&db)?;
+    let reader = Reader::open(&path, &config, &mut store)?;
+    reader.index(&store, &mut index)?;
+    drop(index);
+    Connection::open(&db)?.execute_batch("drop table library_format; delete from library_fts;")?;
+    for _ in 0..2 {
+        let index = LibraryIndex::open(&db)?;
+        for term in ["书", "rust", "学Rust编程", "甲乙", "𠮷"] {
+            assert_eq!(index.search(term, 10)?.len(), 1, "{term}");
+        }
+        assert!(index.search("甲乙丙", 10)?.is_empty());
+        let hits = index.search("关键位置", 10)?;
+        let (offset, text) = hits[0].preview("关键位置");
+        assert_eq!(offset, 500);
+        assert!(text.contains("关键位置"));
+    }
+    Ok(())
+}
+
+#[test]
+fn scope_filters_regular_and_cross_window_hits_before_limit() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().to_path_buf();
+    let db = root.join("books.sqlite");
+    let (_, config) = load_config(None, root.join("tbr.toml"), &root, &root)?;
+    let mut store = AnnotationStore::open(&db)?;
+    let mut index = LibraryIndex::open(&db)?;
+    let first = root.join("one.txt");
+    let second = root.join("two.txt");
+    fs::write(&first, format!("{}跨界\n\n第二行", "甲".repeat(12287)))?;
+    fs::write(&second, "第二行")?;
+    let a = Reader::open(&first, &config, &mut store)?;
+    let b = Reader::open(&second, &config, &mut store)?;
+    assert_eq!(a.index(&store, &mut index)?, 3);
+    b.index(&store, &mut index)?;
+    assert_eq!(index.search("第二行", 10)?.len(), 2);
+    for book in [&a, &b] {
+        let hits = index.search_in("第二行", 1, Some(book.book_id()))?;
+        assert_eq!(&hits[0].book_id, book.book_id());
+    }
+    assert!(index.search_in("跨界", 1, Some(b.book_id()))?.is_empty());
+    assert_eq!(
+        index.search_in("跨界", 1, Some(a.book_id()))?[0].offset,
+        12287
+    );
+    Ok(())
+}

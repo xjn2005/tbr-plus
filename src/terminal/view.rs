@@ -115,7 +115,6 @@ pub(super) trait TerminalRender: Render<RenderContext> + Send + Sync {
                 {
                     match highlight.mode {
                         HighlightMode::Search => DrawCharMode::Search,
-                        HighlightMode::Selection(..) => DrawCharMode::Plain,
                         HighlightMode::Link(link_index) => {
                             DrawCharMode::HighlightLink { line, link_index }
                         }
@@ -376,7 +375,7 @@ mod send_sync_tests {
     }
 }
 
-#[cfg(all(test, feature = "gui"))]
+#[cfg(test)]
 mod navigation_tests {
     use super::ReadingView;
     use crate::config::BookLoadingInfo;

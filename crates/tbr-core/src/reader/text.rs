@@ -15,7 +15,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 use super::{Block, MAX_CHARS, MAX_LINES, Position};
-use crate::annotations::{Anchor, BookId};
+use crate::annotations::Anchor;
 
 const BUFFER: usize = 64 * 1024;
 const CHANGED: &str = "文本文件已更改，请重新打开";
@@ -140,7 +140,7 @@ impl Boundaries {
 }
 
 impl Text {
-    pub fn open(path: &Path, title: &str) -> Result<(Self, BookId)> {
+    pub fn open(path: &Path) -> Result<(Self, Sha256)> {
         let mut file = File::open(path)?;
         let metadata = file.metadata()?;
         let mut hash = Sha256::new();
@@ -190,7 +190,7 @@ impl Text {
             starts: bounds.starts,
             bytes: bounds.bytes,
         });
-        Ok((index.reader()?, BookId::finish_hash(hash, title, None)))
+        Ok((index.reader()?, hash))
     }
 
     /// Each worker gets a separate cursor. File::try_clone shares the cursor.

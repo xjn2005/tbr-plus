@@ -1,6 +1,4 @@
-// Run via playwright-cli run-code against the local Vite page. Use real
-// layout and Vue rendering, replacing only the native Tauri IPC boundary.
-async page => {
+export default async page => {
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   await page.setViewportSize({ width: 929, height: 673 })
   await page.addInitScript(() => {

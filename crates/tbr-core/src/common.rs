@@ -137,21 +137,6 @@ pub fn txt_lines(txt: &str) -> Vec<Line> {
     lines
 }
 
-#[cfg(feature = "gui")]
-pub fn byte_index_for_char(text: &str, chars: usize, char_index: usize) -> Option<usize> {
-    if char_index == 0 {
-        return Some(0);
-    }
-    if char_index == chars {
-        return Some(text.len());
-    }
-    let mut indices = text.char_indices();
-    for _index in 0..char_index {
-        indices.next();
-    }
-    indices.next().map(|index| index.0)
-}
-
 pub fn char_index_for_byte(text: &str, chars: usize, byte_index: usize) -> Option<usize> {
     if byte_index == 0 {
         return Some(0);
@@ -200,7 +185,7 @@ macro_rules! frozen_map_get {
     }};
 }
 
-#[cfg(any(feature = "gui", test))]
+#[cfg(test)]
 pub fn overlap_range(a: &Range<usize>, b: &Range<usize>) -> Option<Range<usize>> {
     use std::cmp;
 

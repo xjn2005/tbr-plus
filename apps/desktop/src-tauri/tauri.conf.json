@@ -21,5 +21,5 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' blob:; object-src 'none'; base-uri 'none'"
     }
   },
-  "bundle": { "active": true, "icon": ["../../../assets/tbr.ico", "../../../assets/gui/tbr-icon.png"] }
+  "bundle": { "active": true, "icon": ["../../../assets/tbr.ico", "../../../assets/tbr-icon.png"] }
 }

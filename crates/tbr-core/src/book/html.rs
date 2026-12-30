@@ -6,15 +6,9 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-#[cfg(feature = "gui")]
-use crate::book::ImageData;
 use crate::book::{Book, Line, Loader, LoadingChapter};
 use crate::common::{TraceInfo, plain_text};
 use crate::config::{BookLoadingInfo, ReadingInfo};
-#[cfg(feature = "gui")]
-use crate::font::HtmlFonts;
-#[cfg(feature = "gui")]
-use crate::html_parser::BlockStyle;
 use crate::html_parser::{HtmlContent, HtmlParseOptions, HtmlResolver};
 use crate::xhtml::xhtml_to_html;
 use crate::{frozen_map_get, html_parser};
@@ -24,13 +18,7 @@ pub(crate) struct HtmlLoader {
 }
 
 pub(crate) struct HtmlBook {
-    #[cfg(feature = "gui")]
-    path: Option<PathBuf>,
     content: HtmlContent,
-    #[cfg(feature = "gui")]
-    font_families: IndexSet<String>,
-    #[cfg(feature = "gui")]
-    fonts: HtmlFonts,
 }
 
 impl HtmlLoader {
@@ -108,21 +96,6 @@ impl Loader for HtmlLoader {
                     custom_style: reading.custom_style.clone(),
                 }),
         )?;
-        #[cfg(feature = "gui")]
-        let book = {
-            let mut fonts = HtmlFonts::new();
-            fonts.reload(font_faces, |path| {
-                let content = fs::read(path).ok()?;
-                Some(content)
-            });
-            HtmlBook {
-                path: Some(cwd),
-                content,
-                font_families,
-                fonts,
-            }
-        };
-        #[cfg(not(feature = "gui"))]
         let book = HtmlBook { content };
         Ok((Box::new(book), reading))
     }
@@ -138,15 +111,7 @@ impl Loader for HtmlLoader {
         let text = plain_text(content, false)?;
         let (content, _) =
             html_parser::parse(HtmlParseOptions::new(&text).with_font_family(&mut font_families))?;
-        let book = HtmlBook {
-            #[cfg(feature = "gui")]
-            path: None,
-            content,
-            #[cfg(feature = "gui")]
-            font_families,
-            #[cfg(feature = "gui")]
-            fonts: HtmlFonts::new(),
-        };
+        let book = HtmlBook { content };
         let reading = get_reading(loading);
         Ok((Box::new(book), reading))
     }
@@ -270,57 +235,6 @@ impl Book for HtmlBook {
             line: position.line,
             offset: position.offset,
         })
-    }
-
-    #[cfg(feature = "gui")]
-    fn image<'h>(&'h self, href: &'h str) -> Option<ImageData<'h>> {
-        if let Some(path) = &self.path {
-            let path = path.join(href);
-            let bytes = fs::read(&path).ok()?;
-            Some(ImageData::Owned((path.to_str()?.to_string(), bytes)))
-        } else {
-            None
-        }
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn font_family_names(&self) -> Option<&IndexSet<String>> {
-        Some(&self.font_families)
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn color_customizable(&self) -> bool {
-        true
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn fonts_customizable(&self) -> bool {
-        true
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn custom_fonts(&self) -> Option<&HtmlFonts> {
-        if self.fonts.has_faces() {
-            Some(&self.fonts)
-        } else {
-            None
-        }
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn style_customizable(&self) -> bool {
-        true
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn block_styles(&self) -> Option<&Vec<BlockStyle>> {
-        self.content.block_styles()
     }
 }
 

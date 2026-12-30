@@ -15,15 +15,9 @@ use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard};
 use zip::ZipArchive;
 
-#[cfg(feature = "gui")]
-use crate::book::ImageData;
 use crate::book::{Book, ChapterError, Line, Loader, LoadingChapter, TocInfo};
 use crate::common::TraceInfo;
 use crate::config::{BookLoadingInfo, ReadingInfo};
-#[cfg(feature = "gui")]
-use crate::font::HtmlFonts;
-#[cfg(feature = "gui")]
-use crate::html_parser::BlockStyle;
 use crate::html_parser::{HtmlContent, HtmlFontFaceDesc, HtmlParseOptions, HtmlResolver};
 use crate::list::ListIterator;
 use crate::xhtml::xhtml_to_html;
@@ -238,12 +232,8 @@ struct EpubBook {
     chapter_cache: HashMap<usize, Chapter>,
     faces: HashMap<usize, Vec<HtmlFontFaceDesc>>,
     css_cache: FrozenMap<String, String>,
-    #[cfg(feature = "gui")]
-    images: FrozenMap<String, Vec<u8>>,
     font_families: IndexSet<String>,
     chapter_index: usize,
-    #[cfg(feature = "gui")]
-    fonts: HtmlFonts,
     custom_style: Option<String>,
 }
 
@@ -287,7 +277,7 @@ impl Loader for EpubLoader {
         } else {
             Box::new(EpubExtractedArchive::new(filename)?)
         };
-        let reading = get_reading(loading);
+        let reading = loading.get();
         let book = EpubBook::new(archive, loading_chapter, &reading.custom_style)?;
         Ok((Box::new(book), reading))
     }
@@ -303,7 +293,7 @@ impl Loader for EpubLoader {
             bail!("Not support extracted epub in other container.")
         }
         let archive = EpubZipArchive::new(Cursor::new(content))?;
-        let reading = get_reading(loading);
+        let reading = loading.get();
         let book = EpubBook::new(Box::new(archive), loading_chapter, &reading.custom_style)?;
         Ok((Box::new(book), reading))
     }
@@ -475,63 +465,6 @@ impl Book for EpubBook {
             self.target_position(Some(&path), target_anchor)
         }
     }
-
-    #[cfg(feature = "gui")]
-    fn image<'h>(&'h self, href: &'h str) -> Option<ImageData<'h>> {
-        match chapter_path(self.current_chapter(), &self.content_opf) {
-            Ok(path) => {
-                let cwd = path_cwd(path);
-                let full_path = concat_path_str(cwd, href)?;
-                let bytes = frozen_map_get!(self.images, full_path, true, || {
-                    self.archive.content(&full_path).ok()
-                })?;
-                Some(ImageData::Borrowed((Cow::Owned(full_path), bytes)))
-            }
-            _ => None,
-        }
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn font_family_names(&self) -> Option<&IndexSet<String>> {
-        Some(&self.font_families)
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn color_customizable(&self) -> bool {
-        true
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn fonts_customizable(&self) -> bool {
-        true
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn custom_fonts(&self) -> Option<&HtmlFonts> {
-        if self.fonts.has_faces() {
-            Some(&self.fonts)
-        } else {
-            None
-        }
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn style_customizable(&self) -> bool {
-        true
-    }
-
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn block_styles(&self) -> Option<&Vec<BlockStyle>> {
-        self.chapter_cache
-            .get(&self.current_chapter())?
-            .block_styles()
-    }
 }
 
 struct EpubResolver<'a> {
@@ -586,9 +519,73 @@ struct EpubContainer<'a> {
     rootfiles: RootFiles<'a>,
 }
 
+fn package_document(archive: &dyn EpubArchive) -> Result<(PathBuf, String)> {
+    let read_xml = |path: &str| -> Result<String> {
+        let bytes = archive
+            .asset(path)
+            .ok_or_else(|| anyhow!("Missing or oversized EPUB metadata: {path}"))?;
+        Ok(String::from_utf8(bytes)?)
+    };
+    let container_text = read_xml("META-INF/container.xml")?;
+    let container = quick_xml::de::from_str::<EpubContainer>(&container_text)
+        .map_err(|e| anyhow!("Malformatted container.xml file: {}", e))?;
+    let content_opf_path = &container
+        .rootfiles
+        .rootfile
+        .first()
+        .ok_or(anyhow!("invalid container.xml: no rootfile"))?
+        .full_path;
+    let content_opf_dir = match PathBuf::from(content_opf_path.as_ref()).parent() {
+        Some(p) => p.to_path_buf(),
+        None => PathBuf::new(),
+    };
+    let content_opf_text = read_xml(content_opf_path)?;
+    Ok((content_opf_dir, content_opf_text))
+}
+
+/// Read just the metadata and declared raster cover, without loading chapters.
+pub fn epub_cover(path: &std::path::Path) -> Option<Vec<u8>> {
+    if !path.extension()?.eq_ignore_ascii_case("epub") {
+        return None;
+    }
+    let archive = EpubZipArchive::new(fs::File::open(path).ok()?).ok()?;
+    let (dir, xml) = package_document(&archive).ok()?;
+    let opf: EpubContentOpf = quick_xml::de::from_str(&xml).ok()?;
+    let image_id = opf
+        .metadata
+        .meta
+        .iter()
+        .find(|m| m.name.as_deref() == Some("cover"))
+        .and_then(|m| m.content.as_deref());
+    let items = &opf.manifest.items;
+    let item = items
+        .iter()
+        .find(|item| {
+            item.properties
+                .as_deref()
+                .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == "cover-image"))
+        })
+        .or_else(|| items.iter().find(|item| Some(item.id.as_ref()) == image_id))?;
+    if AssetKind::from_media_type(&item.media_type) != Some(AssetKind::Image) {
+        return None;
+    }
+    let data = archive.asset(&concat_path_str(dir, &item.href)?)?;
+    AssetKind::Image.accepts(&data).then_some(data)
+}
+
+#[derive(Deserialize)]
+struct EpubMeta<'a> {
+    #[serde(borrow, rename = "@name")]
+    name: Option<Cow<'a, str>>,
+    #[serde(borrow, rename = "@content")]
+    content: Option<Cow<'a, str>>,
+}
+
 /// epub content.opf
 #[derive(Deserialize)]
 struct EpubContentOpfMetadata<'a> {
+    #[serde(borrow, default)]
+    meta: Vec<EpubMeta<'a>>,
     #[serde(borrow, default, rename = "title")]
     title: Vec<Cow<'a, str>>,
     #[serde(borrow, default, rename = "creator")]
@@ -729,20 +726,7 @@ impl EpubBook {
         if archive.is_encrypted()? {
             return Err(anyhow!("Encrypted epub."));
         }
-        let container_text = archive.string("META-INF/container.xml")?;
-        let container = quick_xml::de::from_str::<EpubContainer>(&container_text)
-            .map_err(|e| anyhow!("Malformatted container.xml file: {}", e))?;
-        let content_opf_path = &container
-            .rootfiles
-            .rootfile
-            .first()
-            .ok_or(anyhow!("invalid container.xml: no rootfile"))?
-            .full_path;
-        let content_opf_dir = match PathBuf::from(content_opf_path.as_ref()).parent() {
-            Some(p) => p.to_path_buf(),
-            None => PathBuf::new(),
-        };
-        let content_opf_text = archive.string(content_opf_path)?;
+        let (content_opf_dir, content_opf_text) = package_document(archive.as_ref())?;
         let content_opf = quick_xml::de::from_str::<EpubContentOpf>(&content_opf_text)
             .map_err(|e| anyhow!("Malformatted content.opf file: {}", e))?;
         let content_opf = setup_content_opf(content_opf, &content_opf_dir, archive.as_ref())?;
@@ -806,11 +790,7 @@ impl EpubBook {
             faces: HashMap::new(),
             chapter_index,
             css_cache: Default::default(),
-            #[cfg(feature = "gui")]
-            images: Default::default(),
             font_families: Default::default(),
-            #[cfg(feature = "gui")]
-            fonts: HtmlFonts::new(),
             custom_style: custom_style.clone(),
         };
         book.load_chapter(chapter_index)?;
@@ -838,13 +818,6 @@ impl EpubBook {
                         .with_font_family(&mut self.font_families)
                         .with_resolver(&resolve),
                 )?;
-                #[cfg(feature = "gui")]
-                {
-                    self.fonts.reload(font_faces.clone(), |path| {
-                        let path_str = path_str(path)?;
-                        self.archive.asset(&path_str)
-                    });
-                }
                 self.faces.insert(chapter_index, font_faces);
                 v.insert(html_content)
             }
@@ -1172,19 +1145,6 @@ fn path_cwd(path: &str) -> PathBuf {
     let mut cwd = PathBuf::from(path);
     cwd.pop();
     cwd
-}
-
-#[inline]
-fn get_reading(loading: BookLoadingInfo) -> ReadingInfo {
-    #[cfg(not(feature = "gui"))]
-    {
-        loading.get()
-    }
-    #[cfg(feature = "gui")]
-    loading.get_or_init(|reading| {
-        reading.custom_color = true;
-        reading.custom_font = true;
-    })
 }
 
 #[cfg(test)]

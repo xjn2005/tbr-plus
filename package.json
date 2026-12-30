@@ -3,9 +3,12 @@
   "private": true,
   "packageManager": "pnpm@11.15.1",
   "scripts": {
+    "dev": "pnpm desktop",
+    "desktop:package": "pnpm --filter @tbr/desktop tauri build",
     "desktop:build": "pnpm --filter @tbr/desktop tauri build --no-bundle",
     "desktop": "pnpm --filter @tbr/desktop tauri dev",
     "build": "pnpm --filter @tbr/desktop build",
+    "test:browser": "pnpm --filter @tbr/desktop test:browser",
     "test": "pnpm --filter @tbr/desktop test"
   }
 }

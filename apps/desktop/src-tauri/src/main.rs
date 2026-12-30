@@ -11,12 +11,12 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tbr_core::{
-    annotations::{AnnotationStore, NewAnnotation},
-    config::{Configuration, load_config},
-    container::title_for_filename,
+    annotations::{AnnotationStatus, AnnotationStore, NewAnnotation},
+    config::{Configuration, ShelfBook, load_config},
     library::{LibraryIndex, SearchHit},
-    list::Listable,
-    reader::{Block, Chapter, IndexJob, Location, Note, PreparedBook, Reader, Selection},
+    reader::{
+        Block, Chapter, ContentsEntry, IndexJob, Location, Note, PreparedBook, Reader, Selection,
+    },
 };
 
 struct Desktop {
@@ -24,7 +24,7 @@ struct Desktop {
     store: AnnotationStore,
     jobs: mpsc::Sender<(u32, IndexJob, bool)>,
     index: LibraryIndex,
-    hits: Vec<SearchHit>,
+    hits: Vec<(SearchHit, usize)>,
     active: Option<Reader>,
     initial: Option<PathBuf>,
     revision: u32,
@@ -35,6 +35,7 @@ struct Page {
     revision: u32,
     chapter: Chapter,
     notes: Vec<Note>,
+    contents: Vec<ContentsEntry>,
 }
 
 #[derive(Serialize)]
@@ -42,7 +43,7 @@ struct Entry {
     key: usize,
     title: String,
     chapter: usize,
-    text: Option<String>,
+    text: String,
 }
 
 impl Desktop {
@@ -131,6 +132,7 @@ impl Desktop {
         }
         let notes = reader.notes(&self.store)?;
         let chapter = reader.chapter();
+        let contents = reader.contents();
         self.queue_index(app, &reader, self.revision + 1, false);
         self.active = Some(reader);
         self.revision += 1;
@@ -138,6 +140,7 @@ impl Desktop {
             revision: self.revision,
             chapter,
             notes,
+            contents,
         })
     }
 
@@ -156,37 +159,51 @@ fn access<T>(state: &Session<'_>, f: impl FnOnce(&mut Desktop) -> Result<T>) -> 
 }
 
 #[tauri::command]
-async fn recent(state: Session<'_>) -> Reply<Vec<Entry>> {
-    access(&state, |db| {
-        Ok(db
-            .config
-            .history(None, None)?
-            .iter()
-            .map(|r| Entry {
-                key: r.id(),
-                title: title_for_filename(&r.filename).to_owned(),
-                chapter: r.chapter,
-                text: None,
-            })
-            .collect())
-    })
+async fn recent(state: Session<'_>) -> Reply<Vec<ShelfBook>> {
+    access(&state, |db| db.config.bookshelf())
 }
 
 #[tauri::command]
-async fn search(state: Session<'_>, query: String) -> Reply<Vec<Entry>> {
+async fn read_cover(state: Session<'_>, key: i64) -> Reply<tauri::ipc::Response> {
+    let path = access(&state, |db| {
+        Ok(PathBuf::from(db.config.reading_by_id(key)?.filename))
+    })?;
+    let data = tauri::async_runtime::spawn_blocking(move || tbr_core::book::epub_cover(&path))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(data.unwrap_or_default()))
+}
+
+#[tauri::command]
+async fn set_favorite(state: Session<'_>, key: i64, favorite: bool) -> Reply<()> {
+    access(&state, |db| db.config.set_favorite(key, favorite))
+}
+
+#[tauri::command]
+async fn search(state: Session<'_>, query: String, revision: Option<u32>) -> Reply<Vec<Entry>> {
     access(&state, |db| {
-        db.hits = db.index.search(&query, 50)?;
-        Ok(db
-            .hits
-            .iter()
+        let book = revision
+            .map(|id| db.reader(id))
+            .transpose()?
+            .map(Reader::book_id);
+        let mut entries = Vec::new();
+        db.hits = db
+            .index
+            .search_in(&query, 50, book)?
+            .into_iter()
             .enumerate()
-            .map(|(key, hit)| Entry {
-                key,
-                title: hit.book_title.clone(),
-                chapter: hit.chapter_index,
-                text: Some(hit.body.chars().take(140).collect()),
+            .map(|(key, hit)| {
+                let (offset, text) = hit.preview(&query);
+                entries.push(Entry {
+                    key,
+                    title: hit.book_title.clone(),
+                    chapter: hit.chapter_index,
+                    text,
+                });
+                (hit, offset)
             })
-            .collect())
+            .collect();
+        Ok(entries)
     })
 }
 
@@ -223,21 +240,20 @@ async fn open_book(
             (path, None)
         }
         "recent" => access(&state, |db| {
-            let records = db.config.history(None, None)?;
-            let record = records
-                .iter()
-                .find(|r| r.id() == index)
+            let record = db
+                .config
+                .reading_by_id(i64::try_from(index)?)
                 .context("阅读记录已变更")?;
             Ok((PathBuf::from(&record.filename), None))
         })?,
         "search" => access(&state, |db| {
-            let hit = db.hits.get(index).context("请重新搜索")?;
-            ensure!(hit.inner_book == 0, "请在 GTK 版中打开合订本");
+            let (hit, offset) = db.hits.get(index).context("请重新搜索")?;
+            ensure!(hit.inner_book == 0, "桌面端暂不支持合订本的分册跳转");
             let path = hit.source_path.clone().context("没有可用的书籍路径")?;
             let target = Location {
                 chapter: hit.chapter_index,
                 line: hit.line,
-                offset: hit.offset,
+                offset: *offset,
             };
             Ok((PathBuf::from(path), Some(target)))
         })?,
@@ -269,6 +285,16 @@ async fn navigate(
     })
 }
 
+#[tauri::command]
+async fn go_contents(state: Session<'_>, revision: u32, index: usize) -> Reply<Chapter> {
+    access(&state, |db| {
+        db.reader(revision)?;
+        let reader = db.active.as_mut().context("请先打开一本书")?;
+        reader.navigate_contents(&db.config, index)?;
+        Ok(reader.chapter())
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Change {
@@ -282,6 +308,9 @@ enum Change {
         id: i64,
         note: Option<String>,
         tags: Vec<String>,
+    },
+    Pending {
+        id: i64,
     },
     Star {
         id: i64,
@@ -305,6 +334,10 @@ async fn change_note(
             "章节已变更"
         );
         let reader = db.active.as_ref().context("请先打开一本书")?;
+        let reindex = matches!(
+            change,
+            Change::Add { .. } | Change::Edit { .. } | Change::Delete { .. }
+        );
         match change {
             Change::Add {
                 selection,
@@ -323,6 +356,17 @@ async fn change_note(
                         .status(a.status),
                 )?;
             }
+            Change::Pending { id } => {
+                let a = reader.annotation(&db.store, id)?;
+                db.store.set_status(
+                    id,
+                    if a.status == AnnotationStatus::Pending {
+                        AnnotationStatus::Normal
+                    } else {
+                        AnnotationStatus::Pending
+                    },
+                )?;
+            }
             Change::Star { id } => {
                 let a = reader.annotation(&db.store, id)?;
                 db.store.set_starred(id, !a.starred)?;
@@ -332,7 +376,9 @@ async fn change_note(
                 db.store.delete(id)?;
             }
         }
-        db.queue_index(&app, reader, revision, false);
+        if reindex {
+            db.queue_index(&app, reader, revision, false);
+        }
         reader.notes(&db.store)
     })
 }
@@ -412,9 +458,12 @@ fn main() -> Result<()> {
             read_window,
             read_asset,
             recent,
+            read_cover,
+            set_favorite,
             search,
             open_book,
             navigate,
+            go_contents,
             change_note,
             index_book,
             export_notes

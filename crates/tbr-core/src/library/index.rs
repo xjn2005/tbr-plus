@@ -111,6 +111,30 @@ create trigger if not exists library_remove_boundary after delete on library_doc
     end;
 ",
         )?;
+        // Older releases indexed Chinese bigrams. Rebuild only derived FTS
+        // rows from the local snapshot, atomically, without reopening books.
+        let tx = connection.unchecked_transaction()?;
+        tx.execute_batch(
+            "create table if not exists library_format (version integer primary key)",
+        )?;
+        if tx.execute("insert or ignore into library_format values(2)", [])? == 1 {
+            let mut select = tx.prepare(
+                "select document_id, book_title, chapter, body, note, tags from library_documents",
+            )?;
+            let mut rows = select.query([])?;
+            let mut write = tx.prepare("insert or replace into library_fts(rowid,title,chapter,body,note,tags) values(?,?,?,?,?,?)")?;
+            while let Some(row) = rows.next()? {
+                write.execute(params![
+                    row.get::<_, i64>(0)?,
+                    searchable(&row.get::<_, String>(1)?),
+                    searchable(&row.get::<_, String>(2)?),
+                    searchable(&row.get::<_, String>(3)?),
+                    row.get::<_, Option<String>>(4)?.as_deref().map(searchable),
+                    searchable(&row.get::<_, String>(5)?)
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(Self { connection })
     }
 
@@ -176,72 +200,20 @@ create trigger if not exists library_remove_boundary after delete on library_doc
         Ok(())
     }
 
-    pub fn replace_book(&mut self, book_id: &BookId, documents: &[LibraryDocument]) -> Result<()> {
-        let transaction = self.connection.transaction()?;
-        transaction.execute(
-            "delete from library_index_state where book_id=?",
-            [book_id.as_bytes().as_slice()],
-        )?;
-        let old_ids = {
-            let mut old = transaction
-                .prepare("select document_id from library_documents where book_id = ?")?;
-
-            old.query_map([book_id.as_bytes().as_slice()], |row| row.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for id in old_ids {
-            transaction.execute("delete from library_fts where rowid = ?", [id])?;
-        }
-        transaction.execute(
-            "delete from library_documents where book_id = ?",
-            [book_id.as_bytes().as_slice()],
-        )?;
-        for document in documents {
-            Self::insert(&transaction, document, 0)?;
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    pub fn replace_chapter(
-        &mut self,
-        book_id: &BookId,
-        chapter: &str,
-        documents: &[LibraryDocument],
-    ) -> Result<()> {
-        let transaction = self.connection.transaction()?;
-        transaction.execute(
-            "delete from library_index_state where book_id=?",
-            [book_id.as_bytes().as_slice()],
-        )?;
-        let old_ids = {
-            let mut statement = transaction.prepare(
-                "select document_id from library_documents where book_id = ? and chapter = ?",
-            )?;
-
-            statement
-                .query_map(params![book_id.as_bytes().as_slice(), chapter], |row| {
-                    row.get::<_, i64>(0)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for id in old_ids {
-            transaction.execute("delete from library_fts where rowid = ?", [id])?;
-        }
-        transaction.execute(
-            "delete from library_documents where book_id = ? and chapter = ?",
-            params![book_id.as_bytes().as_slice(), chapter],
-        )?;
-        for document in documents {
-            Self::insert(&transaction, document, 0)?;
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let terms = searchable(query)
+        self.search_in(query, limit, None)
+    }
+
+    pub fn search_in(
+        &self,
+        query: &str,
+        limit: usize,
+        book: Option<&BookId>,
+    ) -> Result<Vec<SearchHit>> {
+        let scope = book.map(|id| id.as_bytes().as_slice());
+        let terms = query
             .split_whitespace()
+            .map(searchable)
             .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(" ");
@@ -253,7 +225,9 @@ create trigger if not exists library_remove_boundary after delete on library_doc
 select d.book_id, d.book_title, d.source_path, d.chapter, d.inner_book, d.chapter_index, d.line, d.body, d.note, d.char_offset
 from library_fts
 join library_documents d on d.document_id = library_fts.rowid
-where library_fts match ?
+where library_fts match ?1 and (?3 is null or d.book_id = ?3)
+  and (?2 = '' or instr(lower(d.body), ?2) or instr(lower(d.book_title), ?2)
+       or instr(lower(d.chapter), ?2) or instr(lower(d.note), ?2) or instr(lower(d.tags), ?2))
 order by bm25(library_fts, 5.0, 3.0, 1.0, 4.0, 4.0)
 limit ?
 ",
@@ -276,8 +250,15 @@ limit ?
                 note: row.get(8)?,
             })
         };
+        // FTS ignores punctuation. A single Chinese phrase must also exist
+        // contiguously in one original field, before ranking and limiting.
+        let literal = if query.trim().chars().any(is_cjk) && query.split_whitespace().count() == 1 {
+            query.trim().to_ascii_lowercase()
+        } else {
+            String::new()
+        };
         let mut hits = statement
-            .query_map(params![terms, limit as i64], hit)?
+            .query_map(params![terms, literal, scope, limit as i64], hit)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if hits.len() == limit {
             return Ok(hits);
@@ -295,11 +276,11 @@ limit ?
              join library_boundaries b on b.pair=substr(?1,i,2)
              join library_documents p on p.document_id=b.previous_id
              join library_documents d on d.document_id=b.current_id
-             where substr(p.body,-i)=substr(?1,1,i) collate nocase
+             where (?3 is null or d.book_id = ?3) and substr(p.body,-i)=substr(?1,1,i) collate nocase
                and substr(d.body,1,length(?1)-i)=substr(?1,i+1) collate nocase
              limit ?2",
         )?;
-        for result in boundaries.query_map(params![query.trim(), limit as i64], hit)? {
+        for result in boundaries.query_map(params![query.trim(), limit as i64, scope], hit)? {
             let found = result?;
             if hits.iter().any(|h| {
                 h.book_id == found.book_id
@@ -338,21 +319,56 @@ fn ensure_column(
     Ok(())
 }
 
+// Separate Han scalars for unicode61, keeping adjacent Latin runs intact.
+// Each whitespace-delimited input term is queried as an ordered FTS phrase.
 fn searchable(text: &str) -> String {
-    let mut terms: Vec<String> = text
-        .split_whitespace()
-        .filter(|word| !word.chars().any(is_cjk))
-        .map(ToOwned::to_owned)
-        .collect();
-    let cjk: Vec<char> = text.chars().filter(|ch| is_cjk(*ch)).collect();
-    for pair in cjk.windows(2) {
-        terms.push(pair.iter().collect());
+    let mut out = String::with_capacity(text.len());
+    let mut previous_han = false;
+    for ch in text.chars() {
+        let han = is_cjk(ch);
+        if !out.is_empty() && (han || previous_han) {
+            out.push(' ');
+        }
+        out.push(ch);
+        previous_han = han;
     }
-    terms.join(" ")
+    out
 }
 
 fn is_cjk(ch: char) -> bool {
-    ('\u{4e00}'..='\u{9fff}').contains(&ch)
+    matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
+}
+
+impl SearchHit {
+    /// Keep the stored segment offset stable for callers that need the full row.
+    pub fn preview(&self, query: &str) -> (usize, String) {
+        let query = query.trim().to_ascii_lowercase();
+        let locate = |text: &str| {
+            let folded = text.to_ascii_lowercase();
+            folded
+                .find(&query)
+                .or_else(|| query.split_whitespace().find_map(|word| folded.find(word)))
+                .map(|pos| text[..pos].chars().count())
+        };
+        let snippet = |text: &str, pos: usize| {
+            let start = pos.saturating_sub(40);
+            let mut result = String::new();
+            if start > 0 {
+                result.push('…');
+            }
+            result.extend(text.chars().skip(start).take(140));
+            result
+        };
+        if let Some(pos) = locate(&self.body) {
+            (self.offset + pos, snippet(&self.body, pos))
+        } else if let Some(note) = &self.note
+            && let Some(pos) = locate(note)
+        {
+            (self.offset, format!("批注 · {}", snippet(note, pos)))
+        } else {
+            (self.offset, snippet(&self.body, 0))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -361,8 +377,8 @@ mod tests {
     use crate::annotations::BookId;
 
     #[test]
-    fn cjk_queries_receive_bigram_terms() {
-        assert_eq!(searchable("进程调度"), "进程 程调 调度");
+    fn cjk_queries_preserve_individual_characters() {
+        assert_eq!(searchable("进程调度"), "进 程 调 度");
     }
 
     #[test]
@@ -370,9 +386,8 @@ mod tests {
         let mut index = LibraryIndex::open(std::path::Path::new(":memory:"))?;
         for (title, body) in [("needle", "zebra"), ("other", "needle")] {
             let book_id = BookId::from_content(title.as_bytes(), title, None);
-            index.replace_book(
-                &book_id,
-                &[LibraryDocument {
+            index.append(&[(
+                LibraryDocument {
                     book_id: book_id.clone(),
                     book_title: title.into(),
                     source_path: String::new(),
@@ -383,8 +398,9 @@ mod tests {
                     body: body.into(),
                     note: None,
                     tags: vec![],
-                }],
-            )?;
+                },
+                0,
+            )])?;
         }
 
         let hits = index.search("needle", 1)?;
@@ -400,9 +416,8 @@ mod tests {
         let mut index = LibraryIndex::open(std::path::Path::new(":memory:")).unwrap();
         let book_id = BookId::from_content(b"one", "OSTEP", None);
         index
-            .replace_book(
-                &book_id,
-                &[LibraryDocument {
+            .append(&[(
+                LibraryDocument {
                     book_id: book_id.clone(),
                     book_title: "OSTEP".into(),
                     source_path: "C:/books/ostep.epub".into(),
@@ -413,8 +428,9 @@ mod tests {
                     body: "进程调度决定下一个运行者。".into(),
                     note: Some("复习调度器".into()),
                     tags: vec!["操作系统".into(), "well-known".into(), "C++".into()],
-                }],
-            )
+                },
+                0,
+            )])
             .unwrap();
         assert_eq!(index.search("进程调度", 10).unwrap().len(), 1);
         let hit = &index.search("调度器", 10).unwrap()[0];

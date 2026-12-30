@@ -4,13 +4,24 @@ use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
+
+use crate::list::Listable;
 use serde_derive::{Deserialize, Serialize};
 
-#[cfg(feature = "gui")]
-use crate::color::Colors;
-pub const DEFAULT_LOCALE: &str = "zh_CN";
-use crate::list::Listable;
+const HISTORY_ROWS: &str = "select row_id,
+       filename,
+       inner_book,
+       chapter,
+       line,
+       position,
+       custom_color,
+       custom_font,
+       strip_empty_lines,
+       custom_style,
+       font_size,
+       ts
+from history";
 
 #[derive(Clone)]
 pub struct ReadingInfo {
@@ -28,24 +39,6 @@ pub struct ReadingInfo {
 }
 
 impl ReadingInfo {
-    #[inline]
-    #[cfg(feature = "gui")]
-    pub fn fake(filename: &str) -> Self {
-        ReadingInfo {
-            row_id: 0,
-            filename: String::from(filename),
-            inner_book: 0,
-            chapter: 0,
-            line: 0,
-            position: 0,
-            custom_color: false,
-            custom_font: false,
-            strip_empty_lines: false,
-            custom_style: None,
-            font_size: default_font_size(),
-        }
-    }
-
     #[inline]
     pub fn load_inner_book(&self, inner_book: usize) -> BookLoadingInfo<'_> {
         BookLoadingInfo::ChangeInnerBook(
@@ -187,111 +180,19 @@ impl<'a> BookLoadingInfo<'a> {
     }
 }
 
-#[cfg(feature = "gui")]
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-pub struct PathConfig {
-    pub enabled: bool,
-    pub path: PathBuf,
-}
-
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
-#[cfg(feature = "gui")]
-#[serde(rename_all = "snake_case")]
-pub enum SidebarPosition {
-    Left,
-    Top,
-}
-
-#[cfg(feature = "gui")]
-impl Default for SidebarPosition {
-    #[inline]
-    fn default() -> Self {
-        SidebarPosition::Left
-    }
-}
-
-#[cfg(feature = "gui")]
-impl SidebarPosition {
-    #[inline]
-    pub fn i18n_key(&self) -> &'static str {
-        match self {
-            SidebarPosition::Left => "sidebar-left",
-            SidebarPosition::Top => "sidebar-top",
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
-#[cfg(feature = "gui")]
-pub struct GuiConfiguration {
-    #[serde(default)]
-    pub themes: Themes,
-    pub fonts: Vec<PathConfig>,
-    #[serde(default = "default_font_size")]
-    pub default_font_size: u8,
-    #[serde(default = "default_font_size")]
-    pub dict_font_size: u8,
-    pub sidebar_size: u32,
-    #[serde(default)]
-    pub sidebar_position: SidebarPosition,
-    #[serde(default = "default_locale")]
-    pub lang: String,
-    pub dictionaries: Vec<PathConfig>,
-    pub cache_dict: bool,
-    pub strip_empty_lines: bool,
-    pub ignore_font_weight: bool,
-    #[serde(default)]
-    pub scroll_for_page: bool,
-    #[serde(default)]
-    pub select_by_dictionary: bool,
-}
-
-#[cfg(feature = "gui")]
-impl Default for GuiConfiguration {
-    fn default() -> Self {
-        GuiConfiguration {
-            themes: Themes::default(),
-            fonts: vec![],
-            default_font_size: default_font_size(),
-            dict_font_size: default_font_size(),
-            sidebar_size: 300,
-            sidebar_position: Default::default(),
-            lang: default_locale(),
-            dictionaries: vec![],
-            cache_dict: false,
-            strip_empty_lines: false,
-            ignore_font_weight: false,
-            scroll_for_page: false,
-            select_by_dictionary: false,
-        }
-    }
-}
-
-#[cfg(feature = "gui")]
-impl GuiConfiguration {
-    pub fn curr_colors(&self, dark: bool) -> &Colors {
-        if dark {
-            &self.themes.dark
-        } else {
-            &self.themes.bright
-        }
-    }
-
-    pub fn curr_colors_mut(&mut self, dark: bool) -> &mut Colors {
-        if dark {
-            &mut self.themes.dark
-        } else {
-            &mut self.themes.bright
-        }
-    }
+#[derive(Serialize)]
+pub struct ShelfBook {
+    pub key: i64,
+    pub title: String,
+    pub chapter: usize,
+    pub line: usize,
+    pub favorite: bool,
 }
 
 pub struct Configuration {
     pub render_han: bool,
     pub dark_theme: bool,
     history: PathBuf,
-    #[cfg(feature = "gui")]
-    pub gui: GuiConfiguration,
 
     config_file: PathBuf,
     history_db: Connection,
@@ -304,13 +205,8 @@ impl Configuration {
             render_han: self.render_han,
             dark_theme: self.dark_theme,
             history: self.history.clone(),
-            #[cfg(feature = "gui")]
-            gui: self.gui.clone(),
         };
         if self.orig != raw_config {
-            #[cfg(feature = "gui")]
-            let text = toml::to_string(&raw_config)?;
-            #[cfg(not(feature = "gui"))]
             let text = match fs::read_to_string(&self.config_file) {
                 Ok(text) => {
                     let mut latest: toml::Table = toml::from_str(&text)?;
@@ -330,15 +226,6 @@ impl Configuration {
             fs::write(&self.config_file, text)?;
         }
         Ok(())
-    }
-
-    #[cfg(feature = "gui")]
-    pub fn curr_theme(&self) -> &Colors {
-        if self.dark_theme {
-            &self.gui.themes.dark
-        } else {
-            &self.gui.themes.bright
-        }
     }
 
     fn map(row: &Row) -> rusqlite::Result<ReadingInfo> {
@@ -367,79 +254,60 @@ impl Configuration {
         query(&self.history_db, 20, current, filter_pattern)
     }
 
-    pub fn reading<'a>(&self, filename: &'a str) -> Result<BookLoadingInfo<'a>> {
+    pub fn bookshelf(&self) -> Result<Vec<ShelfBook>> {
         let mut stmt = self.history_db.prepare(
-            "
-select row_id,
-       filename,
-       inner_book,
-       chapter,
-       line,
-       position,
-       custom_color,
-       custom_font,
-       strip_empty_lines,
-       custom_style,
-       font_size,
-       ts
-from history
-where filename = ?
-",
+            "select h.row_id, h.filename, h.chapter, h.line, f.row_id is not null
+             from history h left join favorite_books f using(row_id)
+             order by h.ts desc, h.row_id desc",
         )?;
-        let mut iter = stmt.query_map([filename], Configuration::map)?;
-        let next = iter.next();
-        match next {
-            Some(info) => Ok(BookLoadingInfo::History(info?)),
-            _ => {
-                #[cfg(feature = "gui")]
-                {
-                    Ok(BookLoadingInfo::NewReading(
-                        filename,
-                        0,
-                        0,
-                        self.gui.default_font_size,
-                    ))
-                }
-                #[cfg(not(feature = "gui"))]
-                {
-                    Ok(BookLoadingInfo::NewReading(
-                        filename,
-                        0,
-                        0,
-                        default_font_size(),
-                    ))
-                }
+        let mut rows = stmt.query([])?;
+        let mut books = Vec::new();
+        while let Some(row) = rows.next()? {
+            let filename: String = row.get(1)?;
+            if std::path::Path::new(&filename).is_file() {
+                books.push(ShelfBook {
+                    key: row.get(0)?,
+                    title: crate::container::title_for_filename(&filename).to_owned(),
+                    chapter: row.get(2)?,
+                    line: row.get(3)?,
+                    favorite: row.get(4)?,
+                });
             }
         }
+        Ok(books)
+    }
+
+    pub fn set_favorite(&self, key: i64, favorite: bool) -> Result<()> {
+        let sql = if favorite {
+            "insert or ignore into favorite_books select row_id from history where row_id = ?"
+        } else {
+            "delete from favorite_books where row_id = ?"
+        };
+        self.history_db.execute(sql, [key])?;
+        Ok(())
+    }
+
+    pub fn reading<'a>(&self, filename: &'a str) -> Result<BookLoadingInfo<'a>> {
+        let row = self
+            .history_db
+            .query_row(
+                &format!("{HISTORY_ROWS} where filename = ?"),
+                [filename],
+                Self::map,
+            )
+            .optional()?;
+        Ok(match row {
+            Some(info) => BookLoadingInfo::History(info),
+            None => BookLoadingInfo::NewReading(filename, 0, 0, default_font_size()),
+        })
     }
 
     pub fn reading_by_id(&self, row_id: i64) -> Result<ReadingInfo> {
-        let mut stmt = self.history_db.prepare(
-            "
-select row_id,
-       filename,
-       inner_book,
-       chapter,
-       line,
-       position,
-       custom_color,
-       custom_font,
-       strip_empty_lines,
-       custom_style,
-       font_size,
-       ts
-from history
-where row_id = ?
-",
-        )?;
-        let mut iter = stmt.query_map([row_id], Configuration::map)?;
-        let next = iter.next();
-        match next {
-            Some(info) => Ok(info?),
-            _ => {
-                panic!("Reading history not exists");
-            }
-        }
+        Ok(self.history_db.query_row(
+            &format!("{HISTORY_ROWS} where row_id = ?"),
+            [row_id],
+            Self::map,
+        )?)
     }
 
     pub fn save_reading(&self, reading: &mut ReadingInfo) -> Result<()> {
@@ -504,37 +372,6 @@ where row_id = ?
     }
 }
 
-#[cfg(feature = "gui")]
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
-pub struct Themes {
-    bright: Colors,
-    dark: Colors,
-}
-
-#[cfg(feature = "gui")]
-impl Default for Themes {
-    fn default() -> Self {
-        Self {
-            dark: Colors::DEFAULT_DARK,
-            bright: Colors::DEFAULT_BRIGHT,
-        }
-    }
-}
-
-#[cfg(feature = "gui")]
-impl Themes {
-    /// Preserve intentional colour customisation while updating configurations
-    /// that still contain the exact palettes shipped by the original reader.
-    fn migrate_legacy_defaults(&mut self) {
-        if self.dark == Colors::LEGACY_DEFAULT_DARK {
-            self.dark = Colors::DEFAULT_DARK;
-        }
-        if self.bright == Colors::LEGACY_DEFAULT_BRIGHT {
-            self.bright = Colors::DEFAULT_BRIGHT;
-        }
-    }
-}
-
 pub fn load_config(
     filename: Option<String>,
     config_file: PathBuf,
@@ -556,19 +393,10 @@ pub fn load_config(
             current = Some(latest_reading.filename);
         }
         let orig = raw_config.clone();
-        #[cfg(feature = "gui")]
-        let mut gui = raw_config.gui;
-        #[cfg(feature = "gui")]
-        {
-            gui.lang = DEFAULT_LOCALE.to_string();
-            gui.themes.migrate_legacy_defaults();
-        }
         let configuration = Configuration {
             render_han: raw_config.render_han,
             dark_theme: raw_config.dark_theme,
             history: raw_config.history,
-            #[cfg(feature = "gui")]
-            gui,
             config_file,
             history_db,
             orig,
@@ -584,8 +412,6 @@ pub fn load_config(
             render_han: false,
             dark_theme: false,
             history: history.clone(),
-            #[cfg(feature = "gui")]
-            gui: Default::default(),
         };
         let text = toml::to_string(&orig)?;
         fs::write(&config_file, text)?;
@@ -595,9 +421,6 @@ pub fn load_config(
                 render_han: false,
                 dark_theme: false,
                 history,
-                #[cfg(feature = "gui")]
-                gui: Default::default(),
-
                 config_file,
                 history_db,
                 orig,
@@ -618,12 +441,6 @@ fn file_path(filename: &str) -> Option<String> {
     } else {
         None
     }
-}
-
-#[inline]
-#[cfg(feature = "gui")]
-fn default_locale() -> String {
-    String::from(DEFAULT_LOCALE)
 }
 
 #[inline]
@@ -674,6 +491,12 @@ create table history
         upgrade_db(&connection)?;
         connection
     };
+    connection.execute_batch(
+        "pragma foreign_keys = on;
+         create table if not exists favorite_books (
+             row_id integer primary key references history(row_id) on delete cascade
+         );",
+    )?;
     Ok(connection)
 }
 
@@ -700,24 +523,7 @@ fn query(
     exclude: Option<&String>,
     filter_pattern: Option<&String>,
 ) -> Result<Vec<ReadingInfo>> {
-    let mut stmt = conn.prepare(
-        "
-select row_id,
-       filename,
-       inner_book,
-       chapter,
-       line,
-       position,
-       custom_color,
-       custom_font,
-       strip_empty_lines,
-       custom_style,
-       font_size,
-       ts
-from history
-order by ts desc
-",
-    )?;
+    let mut stmt = conn.prepare(&format!("{HISTORY_ROWS} order by ts desc, row_id desc"))?;
     let iter = stmt.query_map([], Configuration::map)?;
     let mut list = vec![];
     for info in iter {
@@ -769,12 +575,9 @@ pub struct RawConfig {
     pub render_han: bool,
     pub dark_theme: bool,
     history: PathBuf,
-    #[cfg(feature = "gui")]
-    #[serde(default)]
-    pub gui: GuiConfiguration,
 }
 
-#[cfg(all(test, not(feature = "gui")))]
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};

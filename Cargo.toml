@@ -9,72 +9,25 @@ name = "tbr-plus"
 description = "A local-first reader for books worth returning to"
 authors = ["zang.loo"]
 version = "2.4.3"
-keywords = ["terminal", "gui", "ebook", "epub"]
+keywords = ["terminal", "ebook", "epub"]
 license = "GPL-2.0-only"
 readme = "README.md"
 categories = ["command-line-utilities"]
 rust-version = "1.92"
 edition = "2024"
 
-[features]
-default = ["gui"]
-gui = [
-    "tbr-core/gui",
-    "dep:fontdb",
-    "i18n",
-    "dict",
-    "open",
-    "dep:gtk4",
-    "dep:pangocairo",
-    "dep:resvg",
-    "dep:glib-unix",
-]
-i18n = ["dep:fluent", "dep:unic-langid", "dep:sys-locale"]
-dict = ["dep:stardict", "dep:html-escape"]
-open = ["dep:rand", "dep:open"]
-
-[target.'cfg(windows)'.dependencies]
-cursive = { version = "0.21.1", default-features = false, features = ["crossterm-backend", "toml"] }
-
-[target.'cfg(unix)'.dependencies]
-cursive = { version = "0.21.1", default-features = false, features = ["crossterm-backend", "toml"] }
-glib-unix = { version = "0.22", optional = true }
-
-[build-dependencies]
-winres = "0.1"
-
 [dependencies]
+cursive = { version = "0.21.1", default-features = false, features = ["crossterm-backend", "toml"] }
 tbr-core = { path = "crates/tbr-core" }
 anyhow = "1.0"
 clap = { version = "4.2", features = ["derive"] }
 dirs = "5.0"
-rust-embed = { version = "8.0", features = ["include-exclude"] }
 unicode-width = "0.1"
 fancy-regex = "0.13"
-elsa = "1.8"
-indexmap = "2.0"
 
-fluent = { version = "0.16", optional = true }
-unic-langid = { version = "0.9", optional = true }
-sys-locale = { version = "0.3", optional = true }
+[build-dependencies]
+winres = "0.1"
 
-gtk4 = { version = "0.11", features = ["v4_12"], optional = true }
-pangocairo = { version = "0.22", optional = true }
-fontdb = { version = "0.16", optional = true }
-resvg = { version = "0.41", optional = true }
-
-stardict = { version = "=0.2.2", optional = true }
-html-escape = { version = "0.2", optional = true }
-
-rand = { version = "0.8", optional = true }
-open = { version = "5.0", optional = true }
-
-[patch.crates-io]
-stardict = { path = "vendor/stardict" }
-
-# These describe established public/UI shapes. Keep `-D warnings` in CI so
-# newly introduced diagnostics still fail the build; revisit these during
-# focused API and renderer refactors rather than changing them in a release fix.
 [lints.clippy]
 extra_unused_lifetimes = "allow"
 field_reassign_with_default = "allow"

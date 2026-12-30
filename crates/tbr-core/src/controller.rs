@@ -1,10 +1,9 @@
-#[cfg(feature = "gui")]
 use anyhow::bail;
 use anyhow::{Result, anyhow};
 use fancy_regex::Regex;
 use std::fmt::{Display, Formatter};
 use std::marker::PhantomData;
-#[cfg(feature = "gui")]
+
 use std::ops::Range;
 
 use crate::book::{Book, Line};
@@ -71,11 +70,6 @@ pub enum HighlightMode {
     Search,
     // link index for current line
     Link(usize),
-    // selected text, line index for HighlightInfo.end
-    Selection(
-        String,
-        #[cfg_attr(not(feature = "gui"), allow(dead_code))] usize,
-    ),
 }
 
 pub struct HighlightInfo {
@@ -89,14 +83,6 @@ pub struct ReadingStatus<'a> {
     pub title: Option<&'a str>,
     pub total_line: usize,
     pub current_line: usize,
-}
-
-impl<'a> ReadingStatus<'a> {
-    #[inline]
-    #[cfg(feature = "gui")]
-    pub fn position(&self) -> String {
-        format!("{}:{}", self.total_line, self.current_line)
-    }
 }
 
 impl<'a> Display for ReadingStatus<'a> {
@@ -526,10 +512,6 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
             }) => (*line, if forward { *end } else { *start }),
             None
             | Some(HighlightInfo {
-                mode: HighlightMode::Selection(..),
-                ..
-            })
-            | Some(HighlightInfo {
                 mode: HighlightMode::Link(..),
                 ..
             }) => (self.reading.line, self.reading.position),
@@ -657,7 +639,6 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
         Ok(())
     }
 
-    #[cfg(feature = "gui")]
     pub fn goto(
         &mut self,
         inner_book: usize,
@@ -730,10 +711,6 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
             }) => (*line, *start),
             None
             | Some(HighlightInfo {
-                mode: HighlightMode::Selection(..),
-                ..
-            })
-            | Some(HighlightInfo {
                 mode: HighlightMode::Search,
                 ..
             }) => (self.reading.line, self.reading.position),
@@ -777,10 +754,6 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
                 ..
             }) => (*line, *end),
             None
-            | Some(HighlightInfo {
-                mode: HighlightMode::Selection(..),
-                ..
-            })
             | Some(HighlightInfo {
                 mode: HighlightMode::Search,
                 ..
@@ -837,11 +810,7 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
             }) => {
                 self.goto_link(line, link_index, context)?;
             }
-            None
-            | Some(HighlightInfo {
-                mode: HighlightMode::Selection(..),
-                ..
-            }) => {}
+            None => {}
         }
         Ok(())
     }
@@ -864,12 +833,6 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
             }
         }
         Ok(())
-    }
-
-    #[allow(unused)]
-    pub fn select_text(&mut self, from: Position, to: Position, context: &mut C) {
-        self.highlight = self.book.range_highlight(from, to);
-        self.redraw(context);
     }
 
     fn highlight_setup(&mut self, context: &mut C) {
@@ -908,52 +871,9 @@ impl<C, R: Render<C> + ?Sized> Controller<C, R> {
         self.redraw(context);
     }
 
-    #[allow(unused)]
-    #[inline]
-    pub fn clear_highlight(&mut self, context: &mut C) {
-        if self.highlight.is_some() {
-            self.highlight = None;
-            self.redraw(context);
-        }
-    }
-
     #[inline]
     pub fn toc_index(&self) -> usize {
         self.book
             .toc_index(self.reading.line, self.reading.position)
-    }
-
-    #[inline]
-    #[allow(unused)]
-    pub fn selected(&self) -> Option<&str> {
-        highlight_selection(&self.highlight)
-    }
-
-    #[inline]
-    #[allow(unused)]
-    pub fn has_selection(&self) -> bool {
-        self.highlight.is_some()
-    }
-
-    #[inline]
-    #[allow(unused)]
-    pub fn reading_book_name(&self) -> &str {
-        self.book
-            .name()
-            .unwrap_or_else(|| self.container.book_name(self.reading.inner_book))
-    }
-}
-
-#[inline]
-#[allow(unused)]
-pub fn highlight_selection(highlight: &Option<HighlightInfo>) -> Option<&str> {
-    if let Some(HighlightInfo {
-        mode: HighlightMode::Selection(selected_text, ..),
-        ..
-    }) = highlight
-    {
-        Some(selected_text)
-    } else {
-        None
     }
 }

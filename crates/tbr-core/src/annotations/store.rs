@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, OptionalExtension, Params, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::anchor::Anchor;
 use super::model::{Annotation, AnnotationColor, AnnotationStatus, BookId, NewAnnotation};
@@ -28,6 +28,10 @@ create table if not exists books (
     last_path text not null,
     created_at integer not null,
     updated_at integer not null
+);
+create table if not exists text_origins (
+    book_id blob primary key references books(book_id) on delete cascade,
+    original_title text not null
 );
 create table if not exists annotations (
     annotation_id integer primary key,
@@ -108,6 +112,52 @@ on annotations(book_id, inner_book, chapter, line);
         }
         transaction.commit()?;
         Ok(Self { connection })
+    }
+
+    /// Legacy TXT IDs include the filename. Reuse the already scanned bytes
+    /// to test the original title without rereading this file or old paths.
+    pub(crate) fn text_identity(
+        &self,
+        hash: sha2::Sha256,
+        title: &str,
+        path: &str,
+    ) -> Result<(BookId, Option<String>)> {
+        let current = BookId::finish_hash(hash.clone(), title, None);
+        let mut statement = self.connection.prepare(
+            "select b.book_id, coalesce(t.original_title, b.title), b.last_path
+             from books b left join text_origins t using(book_id)
+             where b.last_path like '%.txt' and b.author is null
+             order by b.last_path = ?1 desc, b.book_id = ?2 desc",
+        )?;
+        let mut rows = statement.query(params![path, current.as_bytes().as_slice()])?;
+        let mut found = None;
+        while let Some(row) = rows.next()? {
+            let original: String = row.get(1)?;
+            let id = BookId::finish_hash(hash.clone(), &original, None);
+            if id.as_bytes().as_slice() != row.get::<_, Vec<u8>>(0)? {
+                continue;
+            }
+            let previous: String = row.get(2)?;
+            if previous == path {
+                return Ok((id, None));
+            }
+            if !matches!(Path::new(&previous).try_exists(), Ok(false)) {
+                continue;
+            }
+            if found.is_some() {
+                return Ok((current, None));
+            }
+            found = Some((id, previous, original));
+        }
+        if let Some((id, previous, original)) = found {
+            self.connection.execute(
+                "insert or ignore into text_origins values(?,?)",
+                params![id.as_bytes().as_slice(), original],
+            )?;
+            Ok((id, Some(previous)))
+        } else {
+            Ok((current, None))
+        }
     }
 
     pub fn upsert_book(
@@ -234,76 +284,72 @@ where annotation_id = ?
     }
 
     pub fn list_for_book(&self, book_id: &BookId) -> Result<Vec<Annotation>> {
-        self.list(
-            "
-select annotation_id, inner_book, chapter, line, start_char, end_line, end_char,
-       quote, prefix, suffix, color, note, starred, status, created_at, updated_at
-from annotations
-where book_id = ?
-order by created_at, annotation_id
-	",
-            [book_id.as_bytes().as_slice()],
-        )
+        self.list(book_id, None)
     }
 
-    #[cfg(test)]
-    pub fn list_for_chapter(
-        &self,
-        book_id: &BookId,
-        inner_book: usize,
-        chapter: usize,
-    ) -> Result<Vec<Annotation>> {
-        self.list(
-            "
-select annotation_id, inner_book, chapter, line, start_char, end_line, end_char,
-       quote, prefix, suffix, color, note, starred, status, created_at, updated_at
-from annotations
-where book_id = ? and inner_book = ? and chapter = ?
-order by line, start_char, created_at, annotation_id
-",
-            params![
-                book_id.as_bytes().as_slice(),
-                inner_book as i64,
-                chapter as i64
-            ],
-        )
+    pub(crate) fn find_for_book(&self, book_id: &BookId, id: i64) -> Result<Option<Annotation>> {
+        Ok(self.list(book_id, Some(id))?.pop())
     }
 
-    fn list<P: Params>(&self, query: &str, params: P) -> Result<Vec<Annotation>> {
-        let mut statement = self.connection.prepare(query)?;
-        let records = statement.query_map(params, |row| {
-            let color: String = row.get(10)?;
-            let color =
-                AnnotationColor::from_db_value(&color).ok_or(rusqlite::Error::InvalidQuery)?;
-            let status: String = row.get(13)?;
-            let status =
-                AnnotationStatus::from_db_value(&status).ok_or(rusqlite::Error::InvalidQuery)?;
-            Ok(Annotation {
-                id: row.get(0)?,
-                anchor: Anchor::from_parts(
-                    row.get::<_, i64>(1)? as usize,
-                    row.get::<_, i64>(2)? as usize,
-                    row.get::<_, i64>(3)? as usize,
-                    row.get::<_, i64>(4)? as usize,
-                    row.get::<_, i64>(5)? as usize,
-                    row.get::<_, i64>(6)? as usize,
-                    row.get(7)?,
-                    row.get(8)?,
-                    row.get(9)?,
-                ),
-                color,
-                note: row.get(11)?,
-                tags: vec![],
-                starred: row.get::<_, i64>(12)? != 0,
-                status,
-                created_at: row.get(14)?,
-            })
-        })?;
-        let mut annotations = vec![];
-        for record in records {
-            let mut annotation = record?;
-            annotation.tags = self.list_tags(annotation.id)?;
-            annotations.push(annotation);
+    fn list(&self, book_id: &BookId, id: Option<i64>) -> Result<Vec<Annotation>> {
+        let filter = if id.is_some() {
+            "and annotations.annotation_id = ?2"
+        } else {
+            ""
+        };
+        let query = format!(
+            "
+select annotations.annotation_id, inner_book, chapter, line, start_char, end_line, end_char,
+       quote, prefix, suffix, color, note, starred, status, created_at, tags.name
+from annotations
+left join annotation_tags on annotation_tags.annotation_id = annotations.annotation_id
+left join tags on tags.tag_id = annotation_tags.tag_id
+where book_id = ?1 {filter}
+order by created_at, annotations.annotation_id, tags.name"
+        );
+        let mut statement = self.connection.prepare(&query)?;
+        let book = book_id.as_bytes().as_slice();
+        let mut rows = if let Some(id) = id {
+            statement.query(params![book, id])?
+        } else {
+            statement.query([book])?
+        };
+        let mut annotations = Vec::<Annotation>::new();
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            if annotations.last().is_none_or(|last| last.id != id) {
+                let color: String = row.get(10)?;
+                let color =
+                    AnnotationColor::from_db_value(&color).ok_or(rusqlite::Error::InvalidQuery)?;
+                let status: String = row.get(13)?;
+                let status = AnnotationStatus::from_db_value(&status)
+                    .ok_or(rusqlite::Error::InvalidQuery)?;
+                annotations.push(Annotation {
+                    id,
+                    anchor: Anchor::from_parts(
+                        row.get::<_, i64>(1)? as usize,
+                        row.get::<_, i64>(2)? as usize,
+                        row.get::<_, i64>(3)? as usize,
+                        row.get::<_, i64>(4)? as usize,
+                        row.get::<_, i64>(5)? as usize,
+                        row.get::<_, i64>(6)? as usize,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                    ),
+                    color,
+                    note: row.get(11)?,
+                    tags: vec![],
+                    starred: row.get::<_, i64>(12)? != 0,
+                    status,
+                    created_at: row.get(14)?,
+                });
+            }
+            if let Some(tag) = row.get::<_, Option<String>>(15)?
+                && let Some(last) = annotations.last_mut()
+            {
+                last.tags.push(tag);
+            }
         }
         Ok(annotations)
     }
@@ -318,19 +364,6 @@ order by line, start_char, created_at, annotation_id
             bail!("Annotation {annotation_id} does not exist");
         }
         Ok(())
-    }
-
-    fn list_tags(&self, annotation_id: i64) -> Result<Vec<String>> {
-        let mut statement = self.connection.prepare(
-            "
-select tags.name
-from tags join annotation_tags on annotation_tags.tag_id = tags.tag_id
-where annotation_tags.annotation_id = ?
-order by tags.name
-",
-        )?;
-        let rows = statement.query_map([annotation_id], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
     }
 }
 
@@ -556,7 +589,7 @@ mod tests {
                 ),
             )
             .unwrap();
-        let annotations = store.list_for_chapter(&book_id, 0, 0).unwrap();
+        let annotations = store.list_for_book(&book_id).unwrap();
         assert_eq!(annotations.len(), 1);
         assert_eq!(annotations[0].anchor.quote(), "second");
         assert_eq!(annotations[0].color, AnnotationColor::Red);

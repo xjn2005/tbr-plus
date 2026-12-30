@@ -173,7 +173,7 @@ function reflow() {
 watch(() => reader.chapter, chapter => {
   if (chapter) void show(chapter.window, chapter.location)
 }, { immediate: true })
-watch(() => [reader.vertical, reader.size, reader.paged] as const, async (_, [vertical, , paged]) => {
+watch(() => [reader.vertical, reader.size, reader.paged, reader.sans, reader.indent, reader.leading, reader.width, reader.gap] as const, async (_, [vertical, , paged]) => {
   if (!slices.value.length) return
   const target = capture(vertical, paged)
   if (!target) return
@@ -224,14 +224,14 @@ function wheel(e: WheelEvent) {
     view.value.scrollLeft -= e.deltaY
   }
 }
-defineExpose({ turn })
+defineExpose({ turn, focus: () => view.value?.focus() })
 </script>
 
 <template>
   <section v-if="reader.chapter" class="pane">
-    <div class="reading-frame">
-      <article ref="view" tabindex="0" :class="{ vertical: reader.vertical, paged: reader.paged }"
-        :style="{ fontSize: reader.size + 'px' }" @scroll="scrolled" @wheel="wheel"
+    <div class="reading-frame" :style="{ maxWidth: reader.width + 'px', '--paragraph-gap': reader.gap + 'em' }">
+      <article ref="view" tabindex="0" :class="{ vertical: reader.vertical, paged: reader.paged, sans: reader.sans, indent: reader.indent }"
+        :style="{ fontSize: reader.size + 'px', lineHeight: reader.leading }" @scroll="scrolled" @wheel="wheel"
         @pointerup="select" @keyup.shift="select">
         <div v-for="slice in content" :key="slice.index" :data-window="slice.index">
           <component :is="row.tag" v-for="row in slice.rows" :key="row.line + '-' + row.offset"

@@ -16,7 +16,6 @@ use view::ReadingView;
 use crate::config::{BookLoadingInfo, Configuration};
 use crate::list::{ListIterator, list_dialog};
 use crate::terminal::input_method::{InputMethod, setup_im};
-use crate::{Asset, description, version, version_string};
 
 mod input_method;
 pub mod view;
@@ -84,7 +83,9 @@ pub fn start(
                 .on_event('/', setup_search_view)
                 .on_event(Event::CtrlChar('x'), switch_render)
                 .on_event('q', |s| s.quit())
-                .on_event('v', |s| update_status(s, version_string!()))
+                .on_event('v', |s| {
+                    update_status(s, concat!("tbr++ v", env!("CARGO_PKG_VERSION")))
+                })
                 .on_event('g', goto_line)
                 .on_event('b', select_book)
                 .on_event('h', select_history)
@@ -347,12 +348,16 @@ where
 }
 
 fn load_themes(config_dir: &PathBuf) -> Result<Themes> {
-    let dark = load_theme(config_dir, "dark.toml")?;
-    let bright = load_theme(config_dir, "bright.toml")?;
+    let dark = load_theme(config_dir, "dark.toml", include_str!("../assets/dark.toml"))?;
+    let bright = load_theme(
+        config_dir,
+        "bright.toml",
+        include_str!("../assets/bright.toml"),
+    )?;
     Ok(Themes { dark, bright })
 }
 
-fn load_theme(config_dir: &PathBuf, file: &str) -> Result<Theme> {
+fn load_theme(config_dir: &PathBuf, file: &str, default: &str) -> Result<Theme> {
     fn process_theme_result(result: Result<Theme, Error>) -> Result<Theme> {
         match result {
             Ok(theme) => Ok(theme),
@@ -367,10 +372,8 @@ fn load_theme(config_dir: &PathBuf, file: &str) -> Result<Theme> {
     if theme_file.exists() {
         process_theme_result(load_theme_file(theme_file))
     } else {
-        let utf8 = Asset::get(file).unwrap();
-        let str = std::str::from_utf8(utf8.data.as_ref())?;
-        let theme = process_theme_result(load_toml(str))?;
-        fs::write(theme_file, str)?;
+        let theme = process_theme_result(load_toml(default))?;
+        fs::write(theme_file, default)?;
         Ok(theme)
     }
 }

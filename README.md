@@ -6,102 +6,69 @@
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-ea5b0c?style=flat&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![许可证：GPL-2.0-only](https://img.shields.io/badge/许可证-GPL--2.0--only-5e5e5e?style=flat)](LICENSE)
 
-## 适合你，如果……
+## 桌面阅读器
 
-- 你想读 EPUB、TXT、HTML、Haodoo 或 Markdown，并重视中文横排与竖排体验。
-- 你希望高亮、批注、标签和阅读记录只留在自己的电脑上。
-- 你想在读完之后，按正文、批注或标签重新找到一本书里的段落。
+tbr++ 3.0 使用 Tauri 2、Vue 3、TypeScript 和 Pinia。桌面版与独立的终端阅读器共享 [Rust 阅读核心](crates/tbr-core)。Windows 桌面版使用 WebView2，原有 GTK 界面已移除。
 
-## 当前支持
+- 打开 EPUB、TXT、Markdown、HTML 和 Haodoo。书库展示所有仍可访问的历史书籍，按需加载 EPUB 封面。
+- 在网格和列表间切换，按书名筛选，按最近阅读、书名或格式排序，收藏常读书籍。
+- 切换横排或竖排、滚动或分页，调整字号、字体、行距、段落间距、版心宽度和首行缩进。可选素白、暖纸或夜间主题。
+- 在有目录的书中按标题跳转，选中文字添加高亮、笔记和标签。
+- 按关键词、收藏或待整理筛选本书批注，点击摘录回到正文，导出 Markdown。
+- 在本书或整个本地书库中搜索正文、批注和标签，支持中文单字和中英文混排。
 
-- GTK 桌面阅读器、轻量终端阅读器和正在迁移中的 Tauri 桌面预览版。
-- EPUB、TXT、HTML、Haodoo、Markdown。
-- 高亮、批注、标签、收藏、待整理、Markdown 摘录导出与书库检索。
+目前不支持 PDF、云同步和移动端。原 GTK 版的词典、合订本分册切换及专有排版选项尚未迁移。终端版仍可单独安装和使用。
 
-暂不支持 PDF、账号、云同步、移动端和 AI 总结。
+### 在 Windows 上启动
 
-## 快速开始
+如果使用打包版本，运行安装程序或解压便携包后打开 `tbr-desktop.exe`。便携包中的 `tbr-plus.exe` 是终端阅读器。
 
-使用 Rust 1.92 或更新版本。克隆项目后，在项目目录中运行以下命令，即可用仓库内的文本样例预览终端阅读器。
+从源码运行时，请准备 Rust stable（至少 1.92）、MSVC C++ 构建工具、WebView2、Node.js 24 和 pnpm 11。仓库在 `package.json` 中指定了 pnpm 版本。
 
 ```powershell
 git clone https://github.com/xjn2005/tbr-plus.git
 cd tbr-plus
-cargo run --locked --no-default-features -- .\tests\fixtures\annotations.txt
-```
-
-按空格翻页，按 `/` 搜索，按 `Ctrl+X` 切换横排和竖排，按 `q` 退出。
-
-### tbr++ 3.0 桌面预览版
-
-新版位于 [apps/desktop](apps/desktop)，使用 Tauri 2、Vue 3、TypeScript、Pinia、Reka UI 与 Tailwind CSS。三个入口都使用 [tbr-core](crates/tbr-core) 解析书籍。GTK 仍是默认桌面入口。
-
-在 Windows 上准备 Rust stable、MSVC C++ 构建工具、WebView2、Node.js 24 和 pnpm 11。在仓库根目录运行以下命令。
-
-```powershell
 pnpm install --frozen-lockfile
-pnpm desktop
+pnpm dev
 ```
 
-按 `Ctrl+O` 打开本地文件。在右上角「阅读排版」中切换连续滚动或分页，调整字号和横竖排。用空格、左右方向键或 `PageUp` / `PageDown` 翻动正文。分页模式按窗口尺寸重新排版，底部显示当前分段页码和本章进度。切换书籍和关闭窗口时会保存阅读位置，写入失败会保留窗口并提示重试。
+`pnpm desktop` 也可启动桌面应用。直接运行 Vite 只能预览界面，访问本机书籍需要 Tauri。
 
-选中文字可添加高亮、笔记和标签。在「批注」中点击摘录可回到正文，也可编辑、收藏和导出 Markdown。打开书籍后会自动在后台建立索引，修改批注后只更新受影响的内容。可在「搜索」中查看进度并输入关键词检索，必要时点击「重建本书索引」。
+| 操作 | 快捷键 |
+| --- | --- |
+| 打开本地书籍 | `Ctrl+O` |
+| 搜索本书 | `Ctrl+F` |
+| 搜索整个书库 | `Ctrl+K` |
+| 下一页 | 空格、`→`、`PageDown` |
+| 上一页 | `←`、`PageUp` |
+| 切换专注阅读 | `F8` |
+| 退出专注、取消编辑或收起侧栏 | `Esc` |
 
-预览版默认共用原有的 `tbr.toml`、`history.sqlite` 和 `tbr-plus.sqlite`。如需独立试读，可在启动前设置以下环境变量，关闭该 PowerShell 窗口后设置即失效。
+打开书籍后自动在后台建立全文索引。正文每段最多 64 行或 12,288 个字符，滚动模式最多保留三段，分页模式只显示当前段。UTF-8 TXT 打开时扫描一次，其他编码先转码到临时文件。EPUB 读取书内图片和字体，按支持的语义重排正文。
+
+### 数据与迁移
+
+Windows 默认沿用 `%APPDATA%\tbr-plus`。其中 `tbr.toml` 保存配置，`history.sqlite` 保存进度和书籍收藏，`tbr-plus.sqlite` 保存批注和索引。桌面排版偏好由 WebView 本地存储保存。升级前建议关闭旧版并备份整个数据目录。
+
+首次升级会在事务中从本机已有的索引正文重建搜索词，书库较大时首次启动可能较慢。旧配置中的 `[gui]` 字段会保留。桌面端打开改名或移动过的 TXT 时，若原文件已不存在且能唯一匹配原内容，会尝试恢复原书的批注与进度。内容已改变或存在多个候选时，请保留原书和备份。
+
+可在单独的 PowerShell 会话中指定测试数据目录和初始书籍。
 
 ```powershell
 $env:TBR_DATA_DIR = "$PWD\target\preview-profile"
 $env:TBR_BOOK = "$PWD\tests\fixtures\annotations.txt"
-pnpm desktop
+pnpm dev
 ```
 
-生成嵌入前端资源的 Windows 调试程序后，可以直接传入文件路径。
+## 终端版
 
-```powershell
-pnpm desktop:build --debug
-.\apps\desktop\src-tauri\target\debug\tbr-desktop.exe .\tests\fixtures\annotations.txt
-```
-
-正文按段加载，每段最多 64 行或 12,288 个字符。滚动模式最多保留三段，分页模式只显示当前段。UTF-8 TXT 打开时会扫描一次文件以计算书籍标识和分段位置，之后按需读取。其他编码会先转码到临时文件。
-
-EPUB 支持书内图片、嵌入字体、标题、引用和强调等排版。阅读器按支持的语义和样式重排正文，不执行书内脚本或加载远程资源。合订本切换和词典仍请使用 GTK 版。
-
-### GTK 桌面版
-
-桌面版需要 GTK 4.12 或更新版本的开发文件、`pkg-config` 和对应运行库。在已配置好 GTK 的终端中运行以下命令。
+根 Cargo 工作区只编译终端和共享核心，无需安装 Node.js 或桌面开发库。
 
 ```powershell
 cargo run --locked -- .\tests\fixtures\annotations.txt
 ```
 
-Windows 上，如果 GTK 位于 `C:\msys64\ucrt64`，可在 PowerShell 中先配置当前会话。
-
-```powershell
-$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-pkg-config --modversion gtk4
-cargo run --locked -- .\tests\fixtures\annotations.txt
-```
-
-`pkg-config` 应输出至少 `4.12`。其他安装位置请使用对应的 `bin` 目录。Windows 发布构建的 CLANG64 配置见 [发布工作流](.github/workflows/binary.yaml)。
-
-### 打开自己的书
-
-将样例路径换成书籍的实际路径，含空格的路径需要加引号。
-
-```powershell
-cargo run --locked -- "D:\Books\我的书.epub"
-```
-
-在已安装 GTK 的环境中，也可通过 `cargo run --locked -- --terminal "D:\Books\我的书.epub"` 启动终端界面。使用纯终端构建时，运行 `cargo run --locked --no-default-features -- "D:\Books\我的书.epub"`。
-
-省略书籍路径会恢复最近一次阅读。桌面版可用 `Ctrl+O` 打开文件。需要更多页面测试翻页时，可以把样例路径换成 `README.md`。
-
-## 怎么使用
-
-1. 在桌面阅读器中拖动选中文字，右键选择「高亮与批注」。输入批注和标签后，点击颜色按钮保存。
-2. 打开侧栏的「批注」页，回看、编辑、收藏或标记待整理的摘录。点击摘录可回到原文。
-3. 在「批注」页点击「导出 Markdown」，选择位置保存摘录。
-4. 打开书籍后会在后台建立全文索引。待状态栏显示「书库已索引」后，打开侧栏的「书库」页，输入正文、批注或标签中的关键词并按 `Enter`，点击结果回到书中。
+省略书籍路径会恢复最近阅读，按 `q` 退出并保存进度。
 
 ### 终端快捷键
 
@@ -119,44 +86,41 @@ cargo run --locked -- "D:\Books\我的书.epub"
 
 高亮、批注、书库检索和 Markdown 摘录导出通过桌面界面使用。
 
-### 开发验证
+## 构建与验证
+
+桌面端在 [apps/desktop](apps/desktop)，使用独立 Cargo 工作区和锁文件。打包命令会自动检查 TypeScript 并构建前端。
 
 ```powershell
-cargo fmt --check
-cargo test --locked --no-default-features
-cargo test --locked --all-features
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo audit --deny yanked
+pnpm desktop:build --debug
+node apps/desktop/tests/native.mjs debug
+.\apps\desktop\src-tauri\target\debug\tbr-desktop.exe .\tests\fixtures\annotations.txt
+pnpm desktop:package --bundles nsis '--' --locked
 ```
 
-全功能测试和 Clippy 需要 GTK 开发环境。`cargo audit` 需要先安装 `cargo-audit`。终端界面需要在交互式终端中运行。
-
-GUI 布局测试还需要显示环境。Linux 无桌面环境下可安装 Xvfb，并运行 `xvfb-run -a cargo test --locked --all-features`。测试覆盖窄侧栏、浅深色主题和控件边界，预览截图输出到 `target/gui-preview/`。
-
-根 Cargo 工作区包含旧版入口和共享核心。Tauri 的 Cargo 工作区和锁文件独立，终端构建无需安装 Node.js 或 WebView。两份锁文件都将 `parcel_selectors` 保持在与 `lightningcss 1.0.0-alpha.55` 兼容的 0.26.4。升级时需要一起验证。
+正式安装包输出到 `apps/desktop/src-tauri/target/release/bundle/nsis/`。首次打包需要下载 NSIS 工具。发布工作流见 [Windows release](.github/workflows/binary.yaml)。
 
 ```powershell
-cargo test --locked -p tbr-core
+cargo fmt --all --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
 pnpm test
 pnpm build
+pnpm test:browser
+cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
 cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo audit --deny yanked
+cargo audit --deny yanked --file apps/desktop/src-tauri/Cargo.lock
 ```
 
-若已安装 Playwright CLI，可用 `pnpm --filter @tbr/desktop dev` 启动本地页面，再在另一个终端运行以下命令。浏览器测试模拟 Tauri 通信，验证分段滚动、横竖排分页、关闭保存和出错重试。
+依赖审计需安装 `cargo-audit`。两份锁文件中的 `parcel_selectors` 保持在与 `lightningcss 1.0.0-alpha.55` 兼容的 0.26.4，升级时需一起验证。
 
-```powershell
-playwright-cli -s=reader open http://localhost:1420
-playwright-cli -s=reader run-code --filename=apps/desktop/tests/reading.browser.js
-playwright-cli -s=reader close
-```
+浏览器测试通过 Playwright 启动临时本地服务，在构建产物上模拟 Tauri 通信。Windows 默认使用 Edge，其他系统默认使用 Chrome，可以用 `BROWSER_CHANNEL` 指定已安装的浏览器通道。修改前端后先执行 `pnpm build`。Windows 原生启动测试使用临时数据目录打开样例 TXT，检查 WebView2 是否触发了后台索引。
 
-CI 还在 Windows 上单独检查预览版。旧版依赖修复记录见 [依赖审计报告](docs/research/2026-12-09-dependency-audit.md)。
+### 持续集成与发布
 
-## 本地优先
+[CI](.github/workflows/ci.yml) 在拉取请求、主分支推送或手动运行时检查格式和工作流、测试 Linux 与 Windows 上的 Rust 工作区、构建 Windows 桌面端并运行浏览器测试，同时审计两份 Cargo 锁文件。
 
-批注与书库索引保存在本机 SQLite 数据库中。tbr++ 不需要账号，不上传阅读内容，也不提供云同步。
-
-Windows 默认目录为 `%APPDATA%\tbr-plus`，其中 `tbr.toml` 保存配置，`history.sqlite` 保存阅读进度，`tbr-plus.sqlite` 保存批注和书库索引。备份阅读数据时，关闭程序后复制整个目录。
+推送 `v*.*.*` 标签或在发布工作流中指定已有标签时，发布流程复用该标签的 CI 检查。全部通过后，发布任务从同一轮构建产物生成 Windows x64 便携包、NSIS 安装包和 `SHA256SUMS`。只有发布任务拥有仓库内容写权限。
 
 ## 许可证
 

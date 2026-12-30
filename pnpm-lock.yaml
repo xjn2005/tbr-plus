@@ -35,6 +35,9 @@ importers:
       '@vitejs/plugin-vue':
         specifier: ^6.0.0
         version: 6.1.1(vite@7.3.8(jiti@2.7.0)(lightningcss@1.33.0))(vue@3.5.47(typescript@5.9.3))
+      playwright-core:
+        specifier: 1.61.1
+        version: 1.61.1
       tailwindcss:
         specifier: ^4.1.0
         version: 4.3.5
@@ -860,6 +863,11 @@ packages:
       typescript:
         optional: true
 
+  playwright-core@1.61.1:
+    resolution: {integrity: sha512-h7Qlt6m4REp25qvIdvbDtVmD4LqVXfpRxhORv9L0jzETM05p4fuPJ3dKyuSXQxDSbXnmS79HAgi9589lGSpLkg==}
+    engines: {node: '>=18'}
+    hasBin: true
+
   postcss@8.5.35:
     resolution: {integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==}
     engines: {node: ^10 || ^12 || >=14}
@@ -1600,6 +1608,8 @@ snapshots:
       vue: 3.5.47(typescript@5.9.3)
     optionalDependencies:
       typescript: 5.9.3
+
+  playwright-core@1.61.1: {}
 
   postcss@8.5.35:
     dependencies:

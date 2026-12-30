@@ -1,60 +1,11 @@
 use anyhow::{Result, anyhow};
-use rust_embed::RustEmbed;
 
 use config::load_config;
-#[cfg(feature = "gui")]
-use tbr_core::{annotations, color, html_parser, library};
 use tbr_core::{book, common, config, container, controller};
-#[cfg(feature = "gui")]
-mod gui;
-#[cfg(feature = "i18n")]
-mod i18n;
-#[cfg(feature = "i18n")]
-use i18n::I18n;
 mod list;
-#[cfg(feature = "open")]
-mod open;
 mod terminal;
 
 const TBR_BOOK_ENV_KEY: &str = "TBR_BOOK";
-
-#[macro_export]
-macro_rules! description {
-    () => {
-        "Local-first ebook reader,"
-    };
-}
-
-#[macro_export]
-macro_rules! version {
-    () => {
-        env!("CARGO_PKG_VERSION")
-    };
-}
-
-#[macro_export]
-macro_rules! version_string {
-    () => {
-        concat!(description!(), " v", version!())
-    };
-}
-
-#[macro_export]
-macro_rules! package_name {
-    () => {
-        env!("CARGO_PKG_NAME")
-    };
-}
-
-#[derive(RustEmbed)]
-#[folder = "assets/"]
-#[prefix = ""]
-#[include = "*.toml"]
-#[include = "*.svg"]
-#[include = "*.ttc"]
-#[include = "*.ftl"]
-#[include = "*.png"]
-struct Asset;
 
 pub struct LaunchOptions {
     pub terminal: bool,
@@ -64,26 +15,17 @@ pub struct LaunchOptions {
 pub fn run(options: LaunchOptions) -> Result<()> {
     let config_dir = dirs::config_dir()
         .ok_or_else(|| anyhow!("Can not find config dir."))?
-        .join(package_name!());
+        .join(env!("CARGO_PKG_NAME"));
     let cache_dir = dirs::cache_dir()
         .ok_or_else(|| anyhow!("Can not find cache dir."))?
-        .join(package_name!());
+        .join(env!("CARGO_PKG_NAME"));
     let config_file = config_dir.join("tbr.toml");
     let filename = options
         .filename
         .map_or_else(|| std::env::var(TBR_BOOK_ENV_KEY).ok(), Some);
-    #[allow(unused_mut)]
-    let (mut current, mut configuration) =
-        load_config(filename, config_file, &config_dir, &cache_dir)?;
-    #[cfg(feature = "gui")]
     if !options.terminal {
-        match gui::start(current, configuration)? {
-            Some((curr, config)) => {
-                current = curr;
-                configuration = config;
-            }
-            None => return Ok(()),
-        }
+        anyhow::bail!("The desktop reader is now a separate application. Run pnpm desktop.");
     }
+    let (current, configuration) = load_config(filename, config_file, &config_dir, &cache_dir)?;
     terminal::start(current, configuration, config_dir)
 }

@@ -10,7 +10,7 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 
 // A test-only TrueType font with a single hand-drawn A and a .notdef glyph.
 const FONT: &[u8] = include_bytes!("fixtures/reader.ttf");
-const IMAGE: &[u8] = include_bytes!("../../../assets/gui/tbr-icon.png");
+const IMAGE: &[u8] = include_bytes!("../../../assets/tbr-icon.png");
 
 #[test]
 fn epub_windows_preserve_semantics_and_resolve_only_local_assets() -> Result<()> {
@@ -19,7 +19,7 @@ fn epub_windows_preserve_semantics_and_resolve_only_local_assets() -> Result<()>
     let path = dir.join("styled.epub");
     let mut zip = ZipWriter::new(fs::File::create(&path)?);
     let manifest = r#"<package version="2.0">
-        <metadata><title>Styled EPUB</title><language>zh-CN</language></metadata>
+        <metadata><meta name="cover" content="image"/><title>Styled EPUB</title><language>zh-CN</language></metadata>
         <manifest>
           <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
           <item id="one" href="chapter.xhtml" media-type="application/xhtml+xml"/>
@@ -75,6 +75,7 @@ fn epub_windows_preserve_semantics_and_resolve_only_local_assets() -> Result<()>
         zip.write_all(content)?;
     }
     zip.finish()?;
+    assert_eq!(tbr_core::book::epub_cover(&path).as_deref(), Some(IMAGE));
 
     let (_, config) = load_config(None, dir.join("tbr.toml"), &dir, &dir)?;
     let mut store = AnnotationStore::open(&dir.join("tbr-plus.sqlite"))?;

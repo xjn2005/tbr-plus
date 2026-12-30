@@ -1,6 +1,3 @@
-#[cfg(feature = "gui")]
-use std::borrow::Cow;
-use std::cmp;
 use std::error::Error;
 use std::fmt::{Debug, Display, Formatter, Write};
 use std::fs::OpenOptions;
@@ -10,31 +7,21 @@ use std::slice::Iter;
 
 use anyhow::{Result, anyhow};
 use fancy_regex::Regex;
-#[cfg(feature = "gui")]
-use indexmap::IndexSet;
 
 use crate::book::epub::EpubLoader;
 use crate::book::haodoo::HaodooLoader;
 use crate::book::html::HtmlLoader;
 use crate::book::txt::TxtLoader;
-#[cfg(feature = "gui")]
-use crate::color::{Color32, Colors};
 use crate::common::TraceInfo;
-#[cfg(feature = "gui")]
-use crate::common::byte_index_for_char;
-use crate::common::{Position, char_index_for_byte};
+use crate::common::char_index_for_byte;
 use crate::config::{BookLoadingInfo, ReadingInfo};
 use crate::container::BookContent;
 use crate::container::BookContent::{Buf, File, Path};
-use crate::controller::{HighlightInfo, HighlightMode};
-#[cfg(feature = "gui")]
-use crate::font::HtmlFonts;
-#[cfg(feature = "gui")]
-use crate::html_parser::{BlockStyle, BorderLines, FontScale, FontWeight, TextDecoration};
 use crate::html_parser::{ImageStyle, TextStyle};
 use crate::list::Listable;
 
 mod epub;
+pub use epub::epub_cover;
 mod haodoo;
 mod html;
 mod txt;
@@ -42,81 +29,9 @@ mod txt;
 pub const EMPTY_CHAPTER_CONTENT: &str = "No content.";
 pub const IMAGE_CHAR: char = '🖼';
 
-/// this array is sorted, modify carefully
-pub const TEXT_SELECTION_SPLITTER: [char; 92] = [
-    ' ', '#', '%', '&', '(', ')', '+', ',', '-', '.', '/', ';', '<', '=', '>', '?', '@', '[', '\\',
-    '\t', ']', '_', '{', '}', '~', '—', '‘', '’', '“', '”', '…', '─', 'ⸯ', '　', '、', '。', '〈',
-    '〉', '《', '》', '「', '」', '『', '』', '【', '】', '〔', '〕', '〖', '〗', '︗', '︘', '︙',
-    '︱', '︵', '︶', '︷', '︸', '︹', '︺', '︻', '︼', '︽', '︾', '︿', '﹀', '﹁', '﹂', '﹃',
-    '﹄', '！', '＃', '％', '＆', '（', '）', '＊', '＋', '，', '－', '／', '：', '；', '＝', '？',
-    '［', '］', '｀', '｛', '｜', '｝', '～',
-];
-
-#[cfg(feature = "gui")]
-pub enum ImageData<'a> {
-    Borrowed((Cow<'a, str>, &'a [u8])),
-    Owned((String, Vec<u8>)),
-}
-
-#[cfg(feature = "gui")]
-impl<'a> ImageData<'a> {
-    #[inline]
-    pub fn path_dup(&self) -> String {
-        match self {
-            ImageData::Borrowed((path, _)) => path.to_string(),
-            ImageData::Owned((path, _)) => path.clone(),
-        }
-    }
-    #[inline]
-    pub fn path(self) -> String {
-        match self {
-            ImageData::Borrowed((path, _)) => path.to_string(),
-            ImageData::Owned((path, _)) => path,
-        }
-    }
-    #[inline]
-    pub fn bytes(&self) -> &[u8] {
-        match self {
-            ImageData::Borrowed((_, bytes)) => bytes,
-            ImageData::Owned((_, vec)) => vec,
-        }
-    }
-}
-
-#[cfg(feature = "gui")]
-#[derive(Debug)]
-pub struct CharStyle<'a> {
-    pub font_scale: FontScale,
-    pub font_weight: FontWeight,
-    pub font_family: Option<u16>,
-    pub color: Color32,
-    pub background: Option<Color32>,
-    pub border: Option<(&'a Range<usize>, TextStyle)>,
-    pub link: Option<(usize, &'a Range<usize>)>,
-    pub image: Option<&'a ImageStyle>,
-    pub title: Option<&'a String>,
-}
-
 pub struct Line {
     chars: Vec<char>,
     pub(crate) styles: Vec<(TextStyle, Range<usize>)>,
-}
-
-#[cfg(feature = "gui")]
-pub enum SearchError {
-    Canceled,
-    Custom(Cow<'static, str>),
-}
-
-#[cfg(feature = "gui")]
-impl Display for SearchError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SearchError::Canceled => f.write_str("Find canceled")?,
-            SearchError::Custom(msg) => f.write_str(msg)?,
-        }
-        Ok(())
-    }
 }
 
 pub struct Link<'a> {
@@ -197,17 +112,6 @@ impl Line {
     }
 
     #[inline]
-    #[allow(unused)]
-    pub fn is_blank(&self) -> bool {
-        for char in &self.chars {
-            if !char.is_whitespace() {
-                return false;
-            }
-        }
-        true
-    }
-
-    #[inline]
     pub fn char_at(&self, index: usize) -> Option<char> {
         self.chars.get(index).copied()
     }
@@ -231,28 +135,6 @@ impl Line {
             line.push(self.chars[index])
         }
         find_pattern(&line, stop - start, regex, start, rev)
-    }
-
-    /// F: (text: &str, found_range: Range<usize>)
-    #[cfg(feature = "gui")]
-    pub fn search_pattern<F>(&self, regex: &Regex, f: F) -> Result<(), SearchError>
-    where
-        F: Fn(&str, Range<usize>) -> Result<(), SearchError>,
-    {
-        let text = self.to_string();
-        let mut start = 0;
-        let mut slice = text.as_str();
-        let chars = self.chars.len();
-        while let Some(range) = find_pattern(slice, chars, regex, start, false) {
-            start = range.end;
-            f(&text, range)?;
-            if let Some(byte_index) = byte_index_for_char(&text, chars, start) {
-                slice = &text[byte_index..];
-            } else {
-                break;
-            }
-        }
-        Ok(())
     }
 
     pub fn link_iter<F, T>(&self, forward: bool, f: F) -> Option<T>
@@ -296,7 +178,6 @@ impl Line {
         }
     }
 
-    #[allow(unused)]
     pub fn image_at(&self, char_offset: usize) -> Option<&ImageStyle> {
         for style in self.styles.iter().rev() {
             if let (TextStyle::Image(image), range) = style
@@ -308,114 +189,6 @@ impl Line {
         None
     }
 
-    #[cfg(feature = "gui")]
-    pub fn decoration_iter<D, B, P>(&self, param: &mut P, decoration: D, border: B)
-    where
-        D: Fn(&Range<usize>, &TextDecoration, &mut P),
-        B: Fn(&Range<usize>, BorderLines, Option<Color32>, &mut P),
-    {
-        for (style, range) in self.styles.iter().rev() {
-            match style {
-                TextStyle::Border(lines, color) => border(range, *lines, color.clone(), param),
-                TextStyle::Decoration(d) => decoration(range, d, param),
-                TextStyle::Link(_)
-                | TextStyle::FontSize { .. }
-                | TextStyle::FontWeight(..)
-                | TextStyle::FontFamily(..)
-                | TextStyle::Image { .. }
-                | TextStyle::Color(..)
-                | TextStyle::BackgroundColor(..)
-                | TextStyle::Semantic(_)
-                | TextStyle::Title(..) => {}
-            }
-        }
-    }
-
-    #[cfg(feature = "gui")]
-    pub fn char_style_at(
-        &self,
-        char_index: usize,
-        custom_color: bool,
-        colors: &Colors,
-    ) -> CharStyle<'_> {
-        let mut char_style = CharStyle {
-            font_scale: Default::default(),
-            font_weight: Default::default(),
-            font_family: None,
-            color: colors.color.clone(),
-            background: None,
-            border: None,
-            link: None,
-            image: None,
-            title: None,
-        };
-        let mut new_color = None;
-        for (index, (style, range)) in self.styles.iter().enumerate().rev() {
-            if range.contains(&char_index) {
-                match style {
-                    TextStyle::FontSize(size) => {
-                        char_style.font_scale.update(size.scale(), size.relative())
-                    }
-                    TextStyle::FontWeight(weight) => char_style.font_weight.update(weight),
-                    TextStyle::FontFamily(families) => char_style.font_family = Some(*families),
-                    TextStyle::Image(image) => char_style.image = Some(image),
-                    TextStyle::Link(_) => {
-                        char_style.link = Some((index, range));
-                        if new_color.is_none() {
-                            new_color = Some(colors.link.clone());
-                        }
-                    }
-                    TextStyle::Border { .. } => char_style.border = Some((range, style.clone())),
-                    TextStyle::Color(color) => {
-                        if custom_color {
-                            new_color = Some(color.clone())
-                        }
-                    }
-                    TextStyle::BackgroundColor(color) => {
-                        if custom_color {
-                            char_style.background = Some(color.clone())
-                        }
-                    }
-                    TextStyle::Title(title) => char_style.title = Some(title),
-                    TextStyle::Semantic(_) | TextStyle::Decoration(_) => {}
-                }
-            }
-        }
-        if let Some(color) = new_color {
-            char_style.color = color;
-        }
-        char_style
-    }
-
-    #[allow(unused)]
-    pub fn word_at_offset(&self, offset: usize) -> Option<(usize, usize)> {
-        let pointer_char = self.chars.get(offset)?;
-        if TEXT_SELECTION_SPLITTER.binary_search(pointer_char).is_ok() {
-            return Some((offset, offset));
-        }
-
-        let mut from = offset;
-        for idx in (0..offset).rev() {
-            if TEXT_SELECTION_SPLITTER
-                .binary_search(&self.chars[idx])
-                .is_ok()
-            {
-                break;
-            }
-            from = idx;
-        }
-
-        let mut to = offset;
-        while let Some(ch) = self.chars.get(to + 1) {
-            if TEXT_SELECTION_SPLITTER.binary_search(ch).is_ok() {
-                break;
-            }
-            to += 1;
-        }
-        Some((from, to))
-    }
-
-    #[allow(unused)]
     pub fn sub_str(&self, target: &mut String, range: Range<usize>) {
         target.clear();
         for idx in range {
@@ -460,7 +233,6 @@ pub enum LoadingChapter {
 pub struct TocInfo<'a> {
     pub title: &'a str,
     pub index: usize,
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub level: usize,
 }
 
@@ -543,98 +315,6 @@ pub trait Book: Send + Sync {
     fn link_position(&mut self, _line: usize, _link_index: usize) -> Option<TraceInfo> {
         None
     }
-    // (absolute path, content)
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn image<'a>(&'a self, _href: &'a str) -> Option<ImageData<'a>> {
-        None
-    }
-    #[cfg(feature = "gui")]
-    #[inline]
-    fn font_family_names(&self) -> Option<&IndexSet<String>> {
-        None
-    }
-    #[inline]
-    #[cfg(feature = "gui")]
-    fn color_customizable(&self) -> bool {
-        false
-    }
-    #[inline]
-    #[cfg(feature = "gui")]
-    fn fonts_customizable(&self) -> bool {
-        false
-    }
-    #[inline]
-    #[cfg(feature = "gui")]
-    fn custom_fonts(&self) -> Option<&HtmlFonts> {
-        None
-    }
-    #[inline]
-    #[cfg(feature = "gui")]
-    fn style_customizable(&self) -> bool {
-        false
-    }
-    #[inline]
-    #[cfg(feature = "gui")]
-    fn block_styles(&self) -> Option<&Vec<BlockStyle>> {
-        None
-    }
-
-    fn range_highlight(&self, from: Position, to: Position) -> Option<HighlightInfo> {
-        #[inline]
-        fn push_chars(line: &Line, range: Range<usize>, text: &mut String) {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            for offset in range {
-                text.push(line.char_at(offset).unwrap())
-            }
-        }
-
-        let (line1, offset1, line2, offset2) = if from.line > to.line {
-            (to.line, to.offset, from.line, from.offset + 1)
-        } else if from.line == to.line {
-            if from.offset >= to.offset {
-                (to.line, to.offset, from.line, from.offset + 1)
-            } else {
-                (from.line, from.offset, to.line, to.offset + 1)
-            }
-        } else {
-            (from.line, from.offset, to.line, to.offset + 1)
-        };
-        let lines = self.lines();
-        let lines_count = lines.len();
-        if lines_count == 0 {
-            return None;
-        }
-        let mut selected_text = String::new();
-        let (line_to, offset_to) = if line2 >= lines_count {
-            (lines_count - 1, usize::MAX)
-        } else {
-            (line2, offset2)
-        };
-        let mut offset_from = offset1;
-        for line in line1..line_to {
-            let text = &lines[line];
-            push_chars(text, offset_from..text.len(), &mut selected_text);
-            offset_from = 0;
-        }
-        let last_text = &lines[line_to];
-        let offset_to = cmp::min(last_text.len(), offset_to);
-        push_chars(last_text, offset_from..offset_to, &mut selected_text);
-
-        if selected_text.is_empty() {
-            None
-        } else {
-            let highlight = HighlightInfo {
-                line: line1,
-                start: offset1,
-                end: offset_to,
-                mode: HighlightMode::Selection(selected_text, line_to),
-            };
-            Some(highlight)
-        }
-    }
 }
 
 pub struct BookLoader {
@@ -674,17 +354,6 @@ pub(crate) trait Loader: Send + Sync {
 }
 
 impl BookLoader {
-    #[allow(unused)]
-    pub fn extension(&self) -> Vec<&'static str> {
-        let mut vec = vec![];
-        for loader in self.loaders.iter() {
-            for ext in loader.extensions() {
-                vec.push(*ext);
-            }
-        }
-        vec
-    }
-
     pub fn support(&self, filename: &str) -> bool {
         for loader in self.loaders.iter() {
             if loader.support(filename) {

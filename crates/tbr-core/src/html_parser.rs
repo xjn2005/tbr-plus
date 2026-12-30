@@ -74,7 +74,6 @@ impl<'a> HtmlParseOptions<'a> {
     }
 }
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 #[derive(Clone)]
 pub struct HtmlFontFaceDesc {
     pub sources: Vec<PathBuf>,
@@ -83,7 +82,7 @@ pub struct HtmlFontFaceDesc {
 
 #[derive(Clone, Debug)]
 pub enum FontWeightValue {
-    Absolute(#[cfg_attr(not(feature = "gui"), allow(dead_code))] FontWeight),
+    Absolute(FontWeight),
     Bolder,
     Lighter,
 }
@@ -152,7 +151,6 @@ bitflags! {
     }
 }
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub enum BlockStyle {
     Border {
         range: Range<usize>,
@@ -166,7 +164,6 @@ pub enum BlockStyle {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct TextDecoration {
     pub line: TextDecorationLine,
     pub style: TextDecorationStyle,
@@ -184,11 +181,10 @@ impl TextDecoration {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct ElementSize {
     /// root font size based
     scale: FontScale,
-    relative: bool,
+    pub relative: bool,
 }
 
 impl ElementSize {
@@ -199,37 +195,15 @@ impl ElementSize {
     fn new(scale: FontScale, relative: bool) -> Self {
         Self { scale, relative }
     }
-    #[cfg(feature = "gui")]
-    #[inline]
-    pub fn scale(&self) -> &FontScale {
-        &self.scale
-    }
-    #[cfg(feature = "gui")]
-    #[inline]
-    pub fn relative(&self) -> bool {
-        self.relative
-    }
-    #[cfg(feature = "gui")]
-    #[inline]
-    pub fn to_px(&self, font_scale: &FontScale, font_size: f32) -> f32 {
-        let scale = if self.relative {
-            font_scale.0 * self.scale.0
-        } else {
-            self.scale.0
-        };
-        scale * font_size
-    }
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub enum ImageLength {
     ElementSize(ElementSize),
     Percent(f32),
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct ImageStyle {
     pub href: String,
     pub width: Option<ImageLength>,
@@ -244,15 +218,9 @@ impl ImageStyle {
             height,
         }
     }
-    #[cfg(feature = "gui")]
-    #[inline]
-    pub fn href(&self) -> &str {
-        &self.href
-    }
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub enum TextStyle {
     Decoration(TextDecoration),
     Border(BorderLines, Option<Color32>),
@@ -329,7 +297,7 @@ struct LeveledParseTag(ParseTag, bool);
 type LeveledParseTagSet = Vec<LeveledParseTag>;
 
 #[derive(Clone, Debug)]
-pub struct FontScale(#[cfg_attr(not(feature = "gui"), allow(dead_code))] f32);
+pub struct FontScale(f32);
 
 impl Default for FontScale {
     #[inline]
@@ -338,30 +306,8 @@ impl Default for FontScale {
     }
 }
 
-#[cfg(feature = "gui")]
-impl FontScale {
-    pub const DEFAULT: FontScale = FontScale(1.);
-}
-
-#[cfg(feature = "gui")]
-impl FontScale {
-    #[inline]
-    pub fn update(&mut self, scale: &FontScale, relative: bool) {
-        if relative {
-            self.0 *= scale.0;
-        } else {
-            self.0 = scale.0;
-        }
-    }
-
-    #[inline]
-    pub fn scale(&self, font_size: f32) -> f32 {
-        font_size * self.0
-    }
-}
-
 #[derive(Clone, Debug)]
-pub struct FontWeight(#[cfg_attr(not(feature = "gui"), allow(dead_code))] u16);
+pub struct FontWeight(u16);
 
 impl Default for FontWeight {
     #[inline]
@@ -376,49 +322,6 @@ impl FontWeight {
     }
     pub const NORMAL: FontWeight = FontWeight(DEFAULT_FONT_WEIGHT);
     pub const BOLD: FontWeight = FontWeight(700);
-}
-
-#[cfg(feature = "gui")]
-impl FontWeight {
-    #[inline]
-    pub fn key(&self) -> u8 {
-        (self.0 / 10) as u8
-    }
-
-    #[inline]
-    pub fn value(&self) -> u16 {
-        self.0
-    }
-
-    #[inline]
-    pub fn is_default(&self) -> bool {
-        self.0 == DEFAULT_FONT_WEIGHT
-    }
-
-    #[inline]
-    pub fn update(&mut self, value: &FontWeightValue) {
-        self.0 = match value {
-            FontWeightValue::Absolute(weight) => weight.0,
-            FontWeightValue::Bolder => {
-                if self.0 <= 300 {
-                    400
-                } else if self.0 <= 500 {
-                    700
-                } else {
-                    900
-                }
-            }
-            FontWeightValue::Lighter => {
-                if self.0 <= 500 {
-                    100
-                } else if self.0 <= 700 {
-                    400
-                } else {
-                    700
-                }
-            }
-        };
-    }
 }
 
 pub struct HtmlContent {
