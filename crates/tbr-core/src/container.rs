@@ -156,7 +156,7 @@ pub fn title_for_filename(filename: &str) -> &str {
     const SPLITTER: char = std::path::MAIN_SEPARATOR;
     filename
         .rfind(SPLITTER)
-        .map_or_else(|| filename, |idx| &filename[idx + 1..])
+        .map_or(filename, |idx| &filename[idx + 1..])
 }
 
 pub enum BookContent {
